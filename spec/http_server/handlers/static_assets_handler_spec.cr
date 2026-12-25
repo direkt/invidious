@@ -41,7 +41,7 @@ end
 # Makes and yields a temporary file with the given prefix
 private def make_temporary_file(prefix, contents = nil, &)
   tempfile = File.tempfile(prefix, "static_assets_handler_spec", dir: "spec/http_server/handlers/static_assets_handler")
-  file_link = "/#{File.basename(tempfile.path)}"
+  file_link = "/#{URI.encode_path_segment(File.basename(tempfile.path))}"
   yield tempfile, file_link
 ensure
   tempfile.try &.delete
