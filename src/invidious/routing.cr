@@ -107,6 +107,7 @@ module Invidious::Routing
     get "/feed/popular", Routes::Feeds, :popular
     get "/feed/trending", Routes::Feeds, :trending
     get "/feed/for_you", Routes::Feeds, :for_you
+    get "/feed/must_watch", Routes::Feeds, :must_watch
     get "/feed/subscriptions", Routes::Feeds, :subscriptions
     get "/feed/live", Routes::Feeds, :live
     get "/feed/trending_subs", Routes::Feeds, :trending_subs

@@ -745,16 +745,16 @@ default_user_preferences:
   ##
   ## List of feeds available on the home page.
   ##
-  ## Note: "For You", "Subscriptions" and "Playlists" are only visible
+  ## Note: "For You", "Must Watch", "Subscriptions" and "Playlists" are only visible
   ## when the user is logged in.
   ##
   ## Accepted values: A list of strings
   ## Each entry can be one of: "Popular", "Trending",
-  ##    "For You", "Subscriptions", "Playlists"
+  ##    "For You", "Must Watch", "Subscriptions", "Playlists"
   ##
-  ## Default: ["Popular", "Trending", "For You", "Subscriptions", "Playlists"]  (show all feeds)
+  ## Default: ["Popular", "Trending", "For You", "Must Watch", "Subscriptions", "Playlists"]  (show all feeds)
   ##
-  #feed_menu: ["Popular", "Trending", "For You", "Subscriptions", "Playlists"]
+  #feed_menu: ["Popular", "Trending", "For You", "Must Watch", "Subscriptions", "Playlists"]
 
   ##
   ## Default feed to display on the home page.
@@ -762,7 +762,7 @@ default_user_preferences:
   ## Note: setting this option to "Popular" has no
   ## effect when 'popular_enabled' is set to false.
   ##
-  ## Accepted values: Popular, Trending, For You, Subscriptions, Playlists, <none>
+  ## Accepted values: Popular, Trending, For You, Must Watch, Subscriptions, Playlists, <none>
   ## Default: Popular
   ##
   #default_home: Popular

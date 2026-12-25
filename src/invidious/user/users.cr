@@ -106,6 +106,28 @@ module Invidious::User::Users
     Invidious::Recommendations.get_feed(user, max_results, page, expose_debug, force_refresh, feed_mode, generation)
   end
 
+  # Anchor pagination to the last upload so marking a video watched
+  # between requests never shifts an unseen video past the next page.
+  def get_must_watch_feed(user : Invidious::User, channels : Array(String), limit : Int32, show_all : Bool, cursor : String?)
+    active = channels & user.subscriptions
+    return [] of ChannelVideo if active.empty?
+
+    PG_DB.query_all(
+      <<-SQL,
+        SELECT * FROM #{subscription_videos_sql}
+        WHERE ucid = ANY($2)
+          AND NOT is_short
+          AND id <> ALL($3)
+          AND ($4::text IS NULL OR (published, id) < (
+            SELECT published, id FROM channel_videos WHERE id = $4
+          ))
+        ORDER BY #{SUBSCRIPTION_ORDER_SQL}
+        LIMIT $5
+        SQL
+      user.preferences.shorts_threshold, active, show_all ? [] of String : user.watched, cursor, limit, as: ChannelVideo
+    )
+  end
+
   def get_live_subscription_feed(user : Invidious::User) : Array(ChannelVideo)
     return [] of ChannelVideo if user.subscriptions.empty?
 

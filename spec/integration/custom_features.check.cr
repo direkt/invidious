@@ -12,6 +12,7 @@ require "../../src/invidious/search/query"
 require "../../src/invidious/search/processors"
 require "../../src/invidious/database/channels"
 require "../../src/invidious/database/users"
+require "../../src/invidious/database/subscription_groups"
 require "../../src/invidious/database/sessions"
 require "../../src/invidious/database/nonces"
 require "../../src/invidious/database/recommendations"
@@ -126,6 +127,65 @@ Spectator.describe "Custom database features" do
     feedback = [Invidious::Recommendations::Feedback.new("hide", "video", "reject")]
     expect { Invidious::Database::RecommendationFeedback.replace(email, feedback) }.to raise_error(PQ::PQError)
     expect(Invidious::Database::RecommendationFeedback.select(email).map(&.target_id)).to eq(["original"])
+  end
+
+  it "hides Shorts before paginating both Must Watch views" do
+    PG_DB.using_connection do |conn|
+      %w[subscription_groups channel_videos videos].each do |table|
+        conn.as(PG::Connection).exec_all(File.read("config/sql/#{table}.sql"))
+      end
+    end
+    user = review_user(Preferences.from_json(%({"latest_only":true,"shorts_threshold":60})))
+    groups = Invidious::Database::SubscriptionGroups
+    groups.save_must_watch(user, ["channel-a", "channel-a", "outside"])
+    selected = groups.members(user.email, Invidious::Database::SubscriptionGroups::MUST_WATCH)
+    expect(selected).to eq(["channel-a"])
+    expect(groups.members("another@example.test", Invidious::Database::SubscriptionGroups::MUST_WATCH)).to be_empty
+
+    PG_DB.exec <<-SQL
+      INSERT INTO channel_videos VALUES
+        ('z', 'Tagged Short', now(), now(), 'channel-a', 'A', 120, false, NULL, 10, true),
+        ('y', 'Threshold', now(), now(), 'channel-a', 'A', 60, false, NULL, 10, false),
+        ('x', 'Cached duration', now(), now(), 'channel-a', 'A', 0, false, NULL, 10, false),
+        ('b', 'Video', now(), now(), 'channel-a', 'A', 61, false, NULL, 10, false),
+        ('a', 'Video', now(), now(), 'channel-a', 'A', 600, false, NULL, 10, false),
+        ('c', 'Other', now(), now(), 'channel-b', 'B', 300, false, NULL, 10, false)
+      SQL
+    PG_DB.exec(%(INSERT INTO videos VALUES ('x', '{"lengthSeconds":"15"}', now())))
+    feeds = Invidious::User::Users
+    expect(feeds.get_must_watch_feed(user, selected, 10, false, nil).map(&.id)).to eq(["b", "a"])
+    first = feeds.get_must_watch_feed(user, selected, 1, false, nil)
+    expect(first.map(&.id)).to eq(["b"])
+    user.watched = ["b"]
+    expect(feeds.get_must_watch_feed(user, selected, 1, false, first.last.id).map(&.id)).to eq(["a"])
+    expect(feeds.get_must_watch_feed(user, selected, 10, false, nil).map(&.id)).to eq(["a"])
+    expect(feeds.get_must_watch_feed(user, selected, 10, true, nil).map(&.id)).to eq(["b", "a"])
+    user.subscriptions = ["channel-b"]
+    expect(feeds.get_must_watch_feed(user, selected, 10, true, nil)).to be_empty
+    groups.save_must_watch(user, [] of String)
+    expect(groups.members(user.email, Invidious::Database::SubscriptionGroups::MUST_WATCH)).to be_empty
+  end
+
+  it "adds and removes a channel from Must Watch without replacing the other picks" do
+    PG_DB.using_connection do |conn|
+      %w[users subscription_groups].each do |table|
+        conn.as(PG::Connection).exec_all(File.read("config/sql/#{table}.sql"))
+      end
+    end
+    user = review_user
+    users = Invidious::Database::Users
+    groups = Invidious::Database::SubscriptionGroups
+    name = Invidious::Database::SubscriptionGroups::MUST_WATCH
+    users.insert(user)
+    groups.add_must_watch(user, "channel-a")
+    2.times { groups.add_must_watch(user, "channel-c") }
+    expect(groups.members(user.email, name)).to eq(["channel-a", "channel-c"])
+    groups.remove_channel(user.email, name, "channel-c")
+    expect(groups.members(user.email, name)).to eq(["channel-a"])
+    expect(users.select!(email: user.email).subscriptions).to eq(["channel-a", "channel-b", "channel-c"])
+    users.unsubscribe_channel(user, "channel-a")
+    expect(groups.members(user.email, name)).to be_empty
+    expect(users.select!(email: user.email).subscriptions).to eq(["channel-b", "channel-c"])
   end
 
   it "paginates grouped latest videos and shows notifications once on their own page" do

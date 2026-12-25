@@ -1,0 +1,60 @@
+<% content_for "header" do %>
+<title><%= I18n.translate(locale, "Must Watch") %> - Invidious</title>
+<% end %>
+
+<%= rendered "components/feed_menu" %>
+
+<div class="h-box must-watch">
+    <h1><%= I18n.translate(locale, "Must Watch") %></h1>
+    <% if channels.empty? %>
+        <p><%= I18n.translate(locale, "Subscribe to a channel to add it to Must Watch.") %></p>
+    <% else %>
+        <p><%= I18n.translate(locale, "Shorts are hidden. Choose All videos to include watched uploads.") %></p>
+        <details<% if selected.empty? %> open<% end %>>
+            <summary><%= I18n.translate(locale, "Choose channels") %> (<%= selected.size %>)</summary>
+            <form action="/subscription_groups_ajax?action=save_must_watch" method="post" class="pure-form">
+                <input type="hidden" name="csrf_token" value="<%= HTML.escape(env.get?("csrf_token").try &.as(String) || "") %>">
+                <input type="search" id="subscription-manager-filter" placeholder="<%= I18n.translate(locale, "Filter channels") %>" aria-label="<%= I18n.translate(locale, "Filter channels") %>">
+                <span id="subscription-manager-count" aria-live="polite"></span>
+                <div id="subscription-manager-list">
+                    <% channels.each do |channel| %>
+                        <label data-sub-row data-sub-name="<%= HTML.escape(channel.author.downcase) %>">
+                            <input type="checkbox" name="channel" value="<%= HTML.escape(channel.id) %>"<% if selected.includes?(channel.id) %> checked<% end %>>
+                            <%= HTML.escape(channel.author) %>
+                        </label>
+                    <% end %>
+                </div>
+                <button class="pure-button pure-button-primary" type="submit"><%= I18n.translate(locale, "generic_button_save") %></button>
+            </form>
+        </details>
+        <script src="/js/subscription_manager_filter.js?v=<%= ASSET_COMMIT %>"></script>
+    <% end %>
+    <% unless selected.empty? %>
+        <nav>
+            <a href="/feed/must_watch" <% unless show_all %>aria-current="page"<% end %>><%= I18n.translate(locale, "Unwatched") %></a>
+            <a href="/feed/must_watch?view=all" <% if show_all %>aria-current="page"<% end %>><%= I18n.translate(locale, "All videos") %></a>
+        </nav>
+        <% if videos.empty? %>
+            <p><%= I18n.translate(locale, show_all || cursor ? "No videos here yet." : "You're all caught up.") %></p>
+        <% end %>
+    <% end %>
+</div>
+
+<script id="watched_data" type="application/json">
+<%= {"csrf_token" => URI.encode_www_form(env.get?("csrf_token").try &.as(String) || "")}.to_json %>
+</script>
+<script src="/js/watched_widget.js"></script>
+<div class="pure-g">
+    <% videos.each do |item| %>
+        <%= rendered "components/item" %>
+    <% end %>
+</div>
+<script src="/js/watched_indicator.js"></script>
+<%=
+  IV::Frontend::Pagination.nav_ctoken(locale,
+    base_url: show_all ? "/feed/must_watch?view=all" : "/feed/must_watch",
+    ctoken: next_cursor,
+    first_page: cursor.nil?,
+    params: URI::Params.new,
+  )
+%>

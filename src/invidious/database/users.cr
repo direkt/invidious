@@ -28,6 +28,7 @@ module Invidious::Database::Users
 
   def delete(user : User)
     request = <<-SQL
+      WITH removed_groups AS (DELETE FROM subscription_groups WHERE email = $1)
       DELETE FROM users *
       WHERE email = $1
       SQL
@@ -106,13 +107,17 @@ module Invidious::Database::Users
 
   def unsubscribe_channel(user : User, ucid : String)
     request = <<-SQL
-      UPDATE users
-      SET feed_needs_update = true,
-          subscriptions = array_remove(subscriptions, $1)
-      WHERE email = $2
+      WITH unsubscribed AS (
+        UPDATE users
+        SET feed_needs_update = true,
+            subscriptions = array_remove(subscriptions, $1)
+        WHERE email = $2 RETURNING email
+      )
+      UPDATE subscription_groups SET channels = array_remove(channels, $1)
+      WHERE email IN (SELECT email FROM unsubscribed) AND name = $3 AND $1 = ANY(channels)
       SQL
 
-    PG_DB.exec(request, ucid, user.email)
+    PG_DB.exec(request, ucid, user.email, Invidious::Database::SubscriptionGroups::MUST_WATCH)
   end
 
   # -------------------

@@ -443,7 +443,8 @@ input[type="search"]::-webkit-search-cancel-button {
     margin: 0.42em 0;
   }
 
-  /* Space out the subscribe & RSS buttons and align them to the left */
+  /* Give channel actions the full row on narrow screens. */
+  .title.flexible > .button-container { width: 100%; }
   .title.flexible { display: block; }
   .title.flexible > .flex-right { margin: 0.75em 0; justify-content: flex-start; }
 
@@ -1236,3 +1237,18 @@ h1, h2, h3, h4, h5, p,
 #comments-turned-off-on-video-message > p, #comments-disabled-message > p {
   text-align: center;
 }
+
+.must-watch details { border: 1px solid rgba(128,128,128,.35); border-radius: 6px; padding: 1em; }
+.must-watch summary { cursor: pointer; font-weight: bold; }
+.must-watch form { margin-top: 1em; }
+.must-watch #subscription-manager-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  max-height: 42vh;
+  overflow-y: auto;
+  margin: .75em 0;
+}
+.must-watch label { cursor: pointer; padding: .5em; }
+.must-watch label:hover { background: rgba(128,128,128,.12); }
+.must-watch nav { display: flex; gap: 1.5em; margin: 1.5em 0; }
+.must-watch [aria-current] { font-weight: bold; border-bottom: 2px solid; padding-bottom: .4em; }

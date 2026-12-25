@@ -29,6 +29,25 @@
             <%= rendered "components/subscribe_widget" %>
         </div>
 
+        <% if user %>
+            <%
+              subscribed = subscriptions.includes?(ucid)
+              starred = subscribed && Invidious::Database::SubscriptionGroups.groups_for_channel(user.as(User).email, ucid).includes?(Invidious::Database::SubscriptionGroups::MUST_WATCH)
+            %>
+            <form class="pure-u" method="post" action="/subscription_ajax?action=<%= starred ? "remove_must_watch" : "add_must_watch" %>&amp;c=<%= ucid %>&amp;referer=<%= env.get("current_page") %>">
+                <input type="hidden" name="csrf_token" value="<%= HTML.escape(env.get("csrf_token").as(String)) %>">
+                <button type="submit" id="must-watch" aria-pressed="<%= starred %>"
+                        class="pure-button <%= starred ? "pure-button-primary" : "pure-button-secondary" %>"
+                        data-label="<%= I18n.translate(locale, "Must Watch") %>"
+                        data-combined="<%= I18n.translate(locale, "Subscribe + Must Watch") %>"
+                        data-remove="<%= I18n.translate(locale, "Remove from Must Watch") %>"
+                        title="<%= I18n.translate(locale, starred ? "Remove from Must Watch" : (subscribed ? "Must Watch" : "Subscribe + Must Watch")) %>">
+                    <i aria-hidden="true" class="icon <%= starred ? "ion-md-star" : "ion-md-star-outline" %>"></i>
+                    <span><%= I18n.translate(locale, subscribed ? "Must Watch" : "Subscribe + Must Watch") %></span>
+                </button>
+            </form>
+        <% end %>
+
         <div class="pure-u">
             <a class="pure-button pure-button-secondary" dir="auto" href="/feed/channel/<%= ucid %>">
                 <i class="icon ion-logo-rss"></i>&nbsp;<%= I18n.translate(locale, "generic_button_rss") %>

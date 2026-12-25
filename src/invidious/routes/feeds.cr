@@ -103,6 +103,29 @@ module Invidious::Routes::Feeds
     templated "feeds/for_you"
   end
 
+  def self.must_watch(env)
+    locale = env.get("preferences").as(Preferences).locale
+    user = env.get?("user").as(User?)
+    return env.redirect "/login?referer=%2Ffeed%2Fmust_watch" unless user
+
+    groups = Invidious::Database::SubscriptionGroups
+    selected = (groups.members(user.email, Invidious::Database::SubscriptionGroups::MUST_WATCH) & user.subscriptions).to_set
+    channels = Invidious::Database::Channels.select(user.subscriptions)
+    channels.sort_by! { |channel| {selected.includes?(channel.id) ? 0 : 1, channel.author.downcase} }
+
+    show_all = env.params.query["view"]? == "all"
+    cursor = env.params.query["continuation"]?
+    limit = user.preferences.max_results.clamp(1, MAX_ITEMS_PER_PAGE)
+    videos = Invidious::User::Users.get_must_watch_feed(user, selected.to_a, limit + 1, show_all, cursor)
+    if videos.size > limit
+      videos.pop
+      next_cursor = videos.last.id
+    end
+    env.set "show_watched", true unless show_all
+
+    templated "feeds/must_watch"
+  end
+
   def self.subscriptions(env)
     preferences = env.get("preferences").as(Preferences)
     locale = preferences.locale
@@ -135,6 +158,7 @@ module Invidious::Routes::Feeds
     page ||= 1
 
     group_name = env.params.query["group"]?.try &.strip
+    return env.redirect "/feed/must_watch" if group_name == Invidious::Database::SubscriptionGroups::MUST_WATCH
     group_members = nil
     if group_name && !group_name.empty?
       group_members = Invidious::Database::SubscriptionGroups.members(user.email, group_name)

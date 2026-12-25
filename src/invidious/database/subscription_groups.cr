@@ -38,6 +38,44 @@ module Invidious::Database::SubscriptionGroups
     ) || [] of String
   end
 
+  MUST_WATCH = "Must Watch"
+
+  # Subscribe and add the channel in one statement. Concurrent adds must
+  # preserve the other selections, including when the group is first created.
+  def add_must_watch(user : Invidious::User, ucid : String)
+    PG_DB.exec(
+      <<-SQL,
+        WITH subscribed AS (
+          UPDATE users SET
+            subscriptions = CASE WHEN $2 = ANY(subscriptions) THEN subscriptions
+                                 ELSE array_append(subscriptions, $2) END,
+            feed_needs_update = true
+          WHERE email = $1 RETURNING email
+        )
+        INSERT INTO subscription_groups (email, name, channels)
+        SELECT email, $3, ARRAY[$2::text] FROM subscribed
+        ON CONFLICT (email, name) DO UPDATE
+          SET channels = array_append(subscription_groups.channels, $2)
+          WHERE NOT ($2 = ANY(subscription_groups.channels))
+        SQL
+      user.email, ucid, MUST_WATCH
+    )
+  end
+
+  def save_must_watch(user : Invidious::User, channels : Array(String))
+    selected = channels & user.subscriptions
+    return delete(user.email, MUST_WATCH) if selected.empty?
+
+    PG_DB.exec(
+      <<-SQL,
+        INSERT INTO subscription_groups (email, name, channels)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (email, name) DO UPDATE SET channels = EXCLUDED.channels
+        SQL
+      user.email, MUST_WATCH, selected
+    )
+  end
+
   def create(email : String, name : String)
     PG_DB.exec(
       <<-SQL,

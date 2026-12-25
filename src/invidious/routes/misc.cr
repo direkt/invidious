@@ -17,6 +17,8 @@ module Invidious::Routes::Misc
       else
         env.redirect "/feed/popular"
       end
+    when "Must Watch"
+      env.redirect user ? "/feed/must_watch" : "/feed/popular"
     when "Subscriptions"
       if user
         env.redirect "/feed/subscriptions"

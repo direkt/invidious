@@ -36,19 +36,24 @@ module Invidious::Routes::Subscriptions
     channel_id ||= ""
 
     case action = env.params.query["action"]?
-    when "create_subscription_to_channel"
-      if !user.subscriptions.includes? channel_id
-        begin
-          Invidious::Channels::Channels.get_channel(channel_id)
+    when "create_subscription_to_channel", "add_must_watch"
+      begin
+        subscribed = user.subscriptions.includes?(channel_id)
+        Invidious::Channels::Channels.get_channel(channel_id) unless subscribed
+        if action == "add_must_watch"
+          Invidious::Database::SubscriptionGroups.add_must_watch(user, channel_id)
+        elsif !subscribed
           Invidious::Database::Users.subscribe_channel(user, channel_id)
-        rescue ex
-          if redirect
-            return Errors.error_template(500, ex)
-          else
-            return Errors.error_json(500, ex)
-          end
+        end
+      rescue ex
+        if redirect
+          return Errors.error_template(500, ex)
+        else
+          return Errors.error_json(500, ex)
         end
       end
+    when "remove_must_watch"
+      Invidious::Database::SubscriptionGroups.remove_channel(user.email, Invidious::Database::SubscriptionGroups::MUST_WATCH, channel_id)
     when "remove_subscriptions"
       Invidious::Database::Users.unsubscribe_channel(user, channel_id)
     else
@@ -171,6 +176,9 @@ module Invidious::Routes::Subscriptions
     ucid = env.params.body["ucid"]?.to_s.strip
 
     case action
+    when "save_must_watch"
+      Invidious::Database::SubscriptionGroups.save_must_watch(user, env.params.body.fetch_all("channel"))
+      return env.redirect "/feed/must_watch"
     when "create"
       Invidious::Database::SubscriptionGroups.create(user.email, name) if !name.empty?
     when "delete"

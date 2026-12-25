@@ -1,44 +1,63 @@
 'use strict';
-var subscribe_data = JSON.parse(document.getElementById('subscribe_data').textContent);
-var payload = 'csrf_token=' + subscribe_data.csrf_token;
 
-var subscribe_button = document.getElementById('subscribe');
-subscribe_button.parentNode.action = 'javascript:void(0)';
+(function () {
+    var subscribe = document.getElementById('subscribe');
+    var data = subscribe.dataset;
+    var star = document.getElementById('must-watch');
+    var subscribed = subscribe.dataset.type === 'unsubscribe';
+    var starred = star && star.getAttribute('aria-pressed') === 'true';
 
-if (subscribe_button.getAttribute('data-type') === 'subscribe') {
-    subscribe_button.onclick = subscribe;
-} else {
-    subscribe_button.onclick = unsubscribe;
-}
+    function render() {
+        subscribe.dataset.type = subscribed ? 'unsubscribe' : 'subscribe';
+        subscribe.querySelector('b').textContent =
+            (subscribed ? data.unsubscribe : data.subscribe) + ' | ' + data.count;
+        if (!star) return;
 
-function subscribe() {
-    var fallback = subscribe_button.innerHTML;
-    subscribe_button.onclick = unsubscribe;
-    subscribe_button.innerHTML = '<b>' + subscribe_data.unsubscribe_text + ' | ' + subscribe_data.sub_count_text + '</b>';
+        var label = subscribed ? star.dataset.label : star.dataset.combined;
+        star.setAttribute('aria-pressed', String(starred));
+        star.classList.toggle('pure-button-primary', starred);
+        star.classList.toggle('pure-button-secondary', !starred);
+        star.querySelector('i').className = 'icon ' + (starred ? 'ion-md-star' : 'ion-md-star-outline');
+        star.querySelector('span').textContent = label;
+        star.title = starred ? star.dataset.remove : label;
+    }
 
-    var url = '/subscription_ajax?action=create_subscription_to_channel&redirect=false' +
-        '&c=' + subscribe_data.ucid;
+    function setBusy(busy) {
+        subscribe.disabled = busy;
+        if (star) star.disabled = busy;
+    }
 
-    helpers.xhr('POST', url, {payload: payload, retries: 5, entity_name: 'subscribe request'}, {
-        onNon200: function (xhr) {
-            subscribe_button.onclick = subscribe;
-            subscribe_button.innerHTML = fallback;
-        }
-    });
-}
+    function failed() {
+        setBusy(false);
+        window.alert(data.error);
+    }
 
-function unsubscribe() {
-    var fallback = subscribe_button.innerHTML;
-    subscribe_button.onclick = subscribe;
-    subscribe_button.innerHTML = '<b>' + subscribe_data.subscribe_text + ' | ' + subscribe_data.sub_count_text + '</b>';
+    function update(action, nextSubscribed, nextStarred) {
+        if (subscribe.disabled) return;
+        setBusy(true);
+        var url = '/subscription_ajax?action=' + action + '&redirect=false&c=' + encodeURIComponent(data.ucid);
+        helpers.xhr('POST', url, {payload: 'csrf_token=' + encodeURIComponent(subscribe.form.elements.csrf_token.value), timeout: 30000}, {
+            on200: function () {
+                subscribed = nextSubscribed;
+                starred = nextStarred;
+                render();
+                setBusy(false);
+            },
+            onNon200: failed,
+            onTimeout: failed,
+            onError: failed
+        });
+    }
 
-    var url = '/subscription_ajax?action=remove_subscriptions&redirect=false' +
-        '&c=' + subscribe_data.ucid;
+    subscribe.form.onsubmit = function (event) {
+        event.preventDefault();
+        update(subscribed ? 'remove_subscriptions' : 'create_subscription_to_channel', !subscribed, false);
+    };
 
-    helpers.xhr('POST', url, {payload: payload, retries: 5, entity_name: 'unsubscribe request'}, {
-        onNon200: function (xhr) {
-            subscribe_button.onclick = unsubscribe;
-            subscribe_button.innerHTML = fallback;
-        }
-    });
-}
+    if (star) {
+        star.form.onsubmit = function (event) {
+            event.preventDefault();
+            update(starred ? 'remove_must_watch' : 'add_must_watch', true, !starred);
+        };
+    }
+})();
