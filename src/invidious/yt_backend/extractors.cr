@@ -15,6 +15,7 @@ private ITEM_PARSERS = {
   Parsers::VideoRendererParser,
   Parsers::ChannelRendererParser,
   Parsers::GridPlaylistRendererParser,
+  Parsers::GridShowRenderer,
   Parsers::PlaylistRendererParser,
   Parsers::CategoryRendererParser,
   Parsers::ReelItemRendererParser,
@@ -40,8 +41,8 @@ private module Parsers
       begin
         return parse_internal(*args)
       rescue ex
-        LOGGER.debug("#{{{@type.name}}}: Failed to render item.")
-        LOGGER.debug("#{{{@type.name}}}: Got exception: #{ex.message}")
+        LOGGER.debug("#{{{ @type.name }}}: Failed to render item.")
+        LOGGER.debug("#{{{ @type.name }}}: Got exception: #{ex.message}")
         ProblematicTimelineItem.new(
           parse_exception: ex
         )
@@ -84,6 +85,10 @@ private module Parsers
         author_id = author_fallback.id
       end
 
+      if author_id.empty?
+        author_id = author_fallback.id
+      end
+
       author_thumbnail = item_contents.dig?("channelThumbnailSupportedRenderers", "channelThumbnailWithLinkRenderer", "thumbnail", "thumbnails", 0, "url").try &.as_s
 
       author_verified = has_verified_badge?(item_contents["ownerBadges"]?)
@@ -107,14 +112,13 @@ private module Parsers
       if length_container = item_contents["lengthText"]?
         length_seconds = decode_length_seconds(length_container["simpleText"].as_s)
       elsif length_container = item_contents["thumbnailOverlays"]?.try &.as_a.find(&.["thumbnailOverlayTimeStatusRenderer"]?)
-        # This needs to only go down the `simpleText` path (if possible). If more situations came up that requires
-        # a specific pathway then we should add an argument to extract_text that'll make this possible
-        length_text = length_container.dig?("thumbnailOverlayTimeStatusRenderer", "text", "simpleText")
+        # This can include either simpleText or runs-based text containers depending on client variant.
+        length_text = extract_text(
+          length_container.dig?("thumbnailOverlayTimeStatusRenderer", "text")
+        )
 
         if length_text
-          length_text = length_text.as_s
-
-          if length_text == "SHORTS"
+          if length_text.upcase == "SHORTS"
             # Approximate length to one minute, as "shorts" generally don't exceed that length.
             # TODO: Add some sort of metadata for the type of video (normal, live, premiere, shorts)
             length_seconds = 60_i32
@@ -152,7 +156,6 @@ private module Parsers
         when "Premium"
           # TODO: Potentially available as item_contents["topStandaloneBadge"]["metadataBadgeRenderer"]
           badges |= VideoBadges::Premium
-        else nil # Ignore
         end
       end
 
@@ -173,7 +176,7 @@ private module Parsers
     end
 
     def self.parser_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 
@@ -240,7 +243,7 @@ private module Parsers
     end
 
     def self.parser_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 
@@ -289,7 +292,7 @@ private module Parsers
     end
 
     def self.parser_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 
@@ -334,7 +337,51 @@ private module Parsers
     end
 
     def self.parser_name
-      return {{@type.name}}
+      return {{ @type.name }}
+    end
+  end
+
+  # Parses a InnerTube gridShowRenderer into a SearchPlaylist. Returns nil when the given object isn't a gridShowRenderer
+  #
+  # A gridShowRenderer renders a playlist, that is located in a grid, to click on within the YouTube and Invidious UI.
+  # It is **not** the playlist itself.
+  #
+  # See specs for example.
+  #
+  # `gridShowRenderer`s can be found on the "shows" tab of channels.
+  #
+  module GridShowRenderer
+    extend self
+    include BaseParser
+
+    def process(item : JSON::Any, author_fallback : AuthorFallback)
+      if item_contents = item["gridShowRenderer"]?
+        return self.parse(item_contents, author_fallback)
+      end
+    end
+
+    private def parse_internal(item_contents, author_fallback)
+      title = extract_text(item_contents["title"]) || ""
+      plid = item_contents.dig?("navigationEndpoint", "commandMetadata", "webCommandMetadata", "url").try &.as_s.gsub("/show/VL", "").split("?sbp")[0] || ""
+      author_verified = has_verified_badge?(item_contents["ownerBadges"]?)
+
+      video_count = item_contents.dig?("thumbnailOverlays", 0, "thumbnailOverlayBottomPanelRenderer", "text", "runs", 0, "text").try(&.as_s.to_i) || 0
+      playlist_thumbnail = HelperExtractors.get_thumbnails(item_contents.dig("thumbnailRenderer", "showCustomThumbnailRenderer"))
+
+      SearchPlaylist.new({
+        title:           title,
+        id:              plid,
+        author:          author_fallback.name,
+        ucid:            author_fallback.id,
+        video_count:     video_count,
+        videos:          [] of SearchPlaylistVideo,
+        thumbnail:       playlist_thumbnail,
+        author_verified: author_verified,
+      })
+    end
+
+    def self.parser_name
+      return {{ @type.name }}
     end
   end
 
@@ -395,7 +442,7 @@ private module Parsers
     end
 
     def self.parser_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 
@@ -442,6 +489,7 @@ private module Parsers
         if content_container = special_category_container["horizontalListRenderer"]?
         elsif content_container = special_category_container["expandedShelfContentsRenderer"]?
         elsif content_container = special_category_container["verticalListRenderer"]?
+        elsif content_container = special_category_container["gridRenderer"]?
         else
           # Anything else, such as `horizontalMovieListRenderer` is currently unsupported.
           return
@@ -466,7 +514,7 @@ private module Parsers
     end
 
     def self.parser_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 
@@ -495,7 +543,7 @@ private module Parsers
     end
 
     def self.parser_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 
@@ -521,12 +569,13 @@ private module Parsers
       child ||= ReelItemRendererParser.process(item_contents, author_fallback)
       child ||= PlaylistRendererParser.process(item_contents, author_fallback)
       child ||= LockupViewModelParser.process(item_contents, author_fallback)
+      child ||= GridShowRenderer.process(item_contents, author_fallback)
       child ||= ShortsLockupViewModelParser.process(item_contents, author_fallback)
       return child
     end
 
     def self.parser_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 
@@ -625,17 +674,18 @@ private module Parsers
     end
 
     def self.parser_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 
-  # Parses an InnerTube lockupViewModel into a SearchPlaylist.
+  # Parses an InnerTube lockupViewModel into a SearchPlaylist or a SearchVideo
   # Returns nil when the given object is not a lockupViewModel.
   #
   # This structure is present since November 2024 on the "podcasts" and
   # "playlists" tabs of the channel page. It is usually encapsulated in either
   # a richItemRenderer or a richGridRenderer.
   #
+  # Since 2026-05-21, now channel videos are encapsulated in a lockupViewModel.
   module LockupViewModelParser
     extend self
     include BaseParser
@@ -647,39 +697,193 @@ private module Parsers
     end
 
     private def parse_internal(item_contents, author_fallback)
+      # Since around mid-2025 Youtube serves regular videos on the channel
+      # "videos" tab as a lockupViewModel too (not just playlists/podcasts).
+      # Dispatch on the content type so each is parsed into the right struct.
+      # A missing contentType is treated as a playlist, matching the legacy
+      # podcasts/playlists structure this parser was first written for.
+      if item_contents["contentType"]?.try(&.as_s) == "LOCKUP_CONTENT_TYPE_VIDEO"
+        return parse_video(item_contents, author_fallback)
+      end
+
+      parse_playlist(item_contents, author_fallback)
+    end
+
+    private def parse_video(item_contents, author_fallback)
+      video_id = item_contents["contentId"].as_s
+
+      thumbnail_view_model = item_contents.dig("contentImage", "thumbnailViewModel")
+
+      # The video duration is rendered as a thumbnail overlay badge, e.g "11:43".
+      length_text = thumbnail_view_model.dig?("overlays").try(&.as_a) || [] of JSON::Any
+      thumbnail_badges = length_text
+        .compact_map(&.dig?("thumbnailBottomOverlayViewModel", "badges").try(&.as_a))
+        .flatten
+        .compact_map(&.dig?("thumbnailBadgeViewModel", "text").try(&.as_s))
+      length_seconds = thumbnail_badges
+        .find(&.matches?(/^(\d+:)?\d{1,2}:\d{2}$/))
+        .try { |text| decode_length_seconds(text) } || 0_i32
+
+      metadata = item_contents.dig("metadata", "lockupMetadataViewModel")
+      title = metadata.dig("title", "content").as_s
+
+      # The metadata rows hold the view count and publication date,
+      # e.g "36K views" • "1 day ago".
+      metadata_parts = (metadata.dig?("metadata", "contentMetadataViewModel", "metadataRows").try(&.as_a) || [] of JSON::Any)
+        .flat_map { |row| row.dig?("metadataParts").try(&.as_a) || [] of JSON::Any }
+
+      author = author_fallback.name
+      ucid = author_fallback.id
+      views = 0_i64
+      published = Time.utc
+      metadata_parts.each do |node|
+        text = node["text"]?
+        next unless text
+        if author_id = text.dig?("commandRuns", 0, "onTap", "innertubeCommand", "browseEndpoint", "browseId").try(&.as_s)
+          ucid = author_id
+          author = text["content"]?.try(&.as_s) || author
+          next
+        end
+
+        part = text["content"]?.try(&.as_s) || ""
+        if part.includes?("view")
+          views = short_text_to_number(part)
+        elsif part.ends_with?("ago")
+          published = decode_date(part) rescue Time.utc
+        end
+      end
+
+      return SearchVideo.new({
+        title:              title,
+        id:                 video_id,
+        author:             author,
+        ucid:               ucid,
+        published:          published,
+        views:              views,
+        description_html:   "",
+        length_seconds:     length_seconds,
+        premiere_timestamp: nil,
+        author_verified:    false,
+        author_thumbnail:   nil,
+        badges:             thumbnail_badges.includes?("LIVE") ? VideoBadges::LiveNow : VideoBadges::None,
+      })
+    end
+
+    private def parse_playlist(item_contents, author_fallback)
       playlist_id = item_contents["contentId"].as_s
 
-      thumbnail_view_model = item_contents.dig(
-        "contentImage", "collectionThumbnailViewModel",
-        "primaryThumbnail", "thumbnailViewModel"
-      )
-
+      thumbnail_view_model = item_contents.dig?("contentImage", "thumbnailViewModel") ||
+                             item_contents.dig(
+                               "contentImage", "collectionThumbnailViewModel",
+                               "primaryThumbnail", "thumbnailViewModel"
+                             )
       thumbnail = thumbnail_view_model.dig("image", "sources", 0, "url").as_s
 
       # This complicated sequences tries to extract the following data structure:
-      # "overlays": [{
-      #   "thumbnailOverlayBadgeViewModel": {
-      #     "thumbnailBadges": [{
-      #       "thumbnailBadgeViewModel": {
-      #         "text": "430 episodes",
-      #         "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
-      #       }
-      #     }]
-      #   }
-      # }]
+      #
+      # "overlays": [
+      #   {
+      #     "thumbnailOverlayBadgeViewModel": {
+      #       "thumbnailBadges": [
+      #         {
+      #           "thumbnailBadgeViewModel": {
+      #             "icon": {
+      #               "sources": [
+      #                 {
+      #                   "clientResource": {
+      #                     "imageName": "BROADCAST"
+      #                   }
+      #                 }
+      #               ]
+      #             },
+      #             "text": "5 episodes",
+      #             "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+      #             "backgroundColor": {
+      #               "lightTheme": 991526,
+      #               "darkTheme": 991526
+      #             }
+      #           }
+      #         }
+      #       ],
+      #       "position": "THUMBNAIL_OVERLAY_BADGE_POSITION_BOTTOM_END"
+      #     }
+      #   },
+      #   ... <-- There is another item bellow the Object we use to extract episodes/videos
+      # ]
       #
       # NOTE: this simplistic `.to_i` conversion might not work on larger
       # playlists and hasn't been tested.
       video_count = thumbnail_view_model.dig("overlays").as_a
         .compact_map(&.dig?("thumbnailOverlayBadgeViewModel", "thumbnailBadges").try &.as_a)
         .flatten
-        .find(nil, &.dig?("thumbnailBadgeViewModel", "text").try { |node|
-          {"episodes", "videos"}.any? { |str| node.as_s.ends_with?(str) }
-        })
+        .find(nil, &.dig?("thumbnailBadgeViewModel", "text").try do |node|
+          {"episodes", "videos", "lessons"}.any? { |str| node.as_s.ends_with?(str) }
+        end)
         .try &.dig("thumbnailBadgeViewModel", "text").as_s.to_i(strict: false)
 
       metadata = item_contents.dig("metadata", "lockupMetadataViewModel")
       title = metadata.dig("title", "content").as_s
+
+      # metadataParts is not always in the first place of the metadataRows array, therefore,
+      # we search for it iterating the array. We have only seen metadataRows with at least
+      # 2 items inside it.
+      #
+      # It looks like this:
+      # "metadataRows": [
+      #     {}, <-- empty Object
+      #     {
+      #       "metadataParts": [ ... ] <-- metadataParts with the information we are searching for.
+      #     }
+      # ]
+      #
+      # Playlist on channels also contain metadataRows, but not with the type of data we are searching
+      # for which are the channel name and channel ID, instead they have two fields depending of the playlist
+      # updated date:
+      #
+      # It looks like this:
+      # "metadataRows": [
+      #     {
+      #         "metadataParts": [
+      #             {
+      #                 "text": {
+      #                     "content": "Updated 4 days ago"
+      #                 }
+      #             } <-- This object is missing if the playlist has not been updated in around 7
+      #                   days
+      #         ]
+      #     },
+      #     {
+      #         "metadataParts": [
+      #             {
+      #                 "text": {
+      #                     "content": "View full playlist",
+      #                     "commandRuns": [ ... ],
+      #                     "styleRuns": [ ... ].
+      #                 }
+      #             } <-- This object is always present, so we use this to determine if the
+      #                   metadataParts can be used or not.
+      #         ]
+      #     }
+      # ]
+      #
+      metadata_rows = metadata.dig?("metadata", "contentMetadataViewModel", "metadataRows").try &.as_a
+      metadata_parts = metadata_rows.try &.find do |row|
+        parts = row["metadataParts"]?.try &.as_a
+        parts && !parts.any? { |item| item.dig?("text", "content").try &.as_s == "View full playlist" }
+      end.try &.["metadataParts"].as_a
+
+      if author_info = metadata_parts.try &.find(&.dig?("text", "commandRuns"))
+           .try &.["text"]
+        author = author_info["content"].as_s
+        author_id = author_info.dig?("commandRuns", 0, "onTap", "innertubeCommand", "browseEndpoint", "browseId")
+          .try &.as_s || author_fallback.id
+        author_verified = (author_info.dig?("attachmentRuns", 0, "element", "type", "imageType", "image", "sources", 0, "clientResource", "imageName")
+          .try &.as_s) == "CHECK_CIRCLE_FILLED" || false
+      else
+        author = author_fallback.name
+        author_id = author_fallback.id
+        author_verified = false
+      end
 
       # TODO: Retrieve "updated" info from metadata parts
       # rows = metadata.dig("metadata", "contentMetadataViewModel", "metadataRows").as_a
@@ -693,17 +897,17 @@ private module Parsers
       return SearchPlaylist.new({
         title:           title,
         id:              playlist_id,
-        author:          author_fallback.name,
-        ucid:            author_fallback.id,
+        author:          author,
+        ucid:            author_id,
         video_count:     video_count || -1,
         videos:          [] of SearchPlaylistVideo,
         thumbnail:       thumbnail,
-        author_verified: false,
+        author_verified: author_verified,
       })
     end
 
     def self.parser_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 
@@ -761,7 +965,7 @@ private module Parsers
     end
 
     def self.parser_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 
@@ -790,7 +994,7 @@ private module Parsers
     end
 
     def self.parser_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 end
@@ -877,7 +1081,7 @@ private module Extractors
     end
 
     def self.extractor_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 
@@ -918,7 +1122,7 @@ private module Extractors
     end
 
     def self.extractor_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 
@@ -952,7 +1156,7 @@ private module Extractors
     end
 
     def self.extractor_name
-      return {{@type.name}}
+      return {{ @type.name }}
     end
   end
 end

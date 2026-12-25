@@ -24,6 +24,15 @@ on:
       - .github/ISSUE_TEMPLATE/*
       - kubernetes/**
 
+      # Nix development files that are not used here.
+      - .envrc
+      - "nix/**"
+
+# A new push to a pull request makes the runs of its older commits obsolete.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
 
@@ -38,17 +47,21 @@ jobs:
       matrix:
         stable: [true]
         crystal:
-          - 1.12.2
-          - 1.13.3
           - 1.14.1
           - 1.15.1
           - 1.16.3
+          - 1.17.1
+          - 1.18.2
+          - 1.19.2
+          - 1.20.3
+          - 1.21.1
+          - 1.22.3
         include:
           - crystal: nightly
             stable: false
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           submodules: true
 
@@ -58,12 +71,12 @@ jobs:
         shell: bash
 
       - name: Install Crystal
-        uses: crystal-lang/install-crystal@v1.8.3
+        uses: crystal-lang/install-crystal@v1.9.4
         with:
           crystal: ${{ matrix.crystal }}
 
       - name: Cache Shards
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ./lib
@@ -73,14 +86,48 @@ jobs:
       - name: Install Shards
         run: |
           if ! shards check; then
-            shards install
+            shards install --skip-postinstall --skip-executables
           fi
 
-      - name: Run tests
-        run: crystal spec
+      - name: Identify the Crystal build
+        id: crystal
+        run: echo "build=$(crystal --version | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
-      - name: Build
-        run: crystal build --warnings all --error-on-warnings --error-trace src/invidious.cr
+      # Crystal compiles every program that a macro runs in release mode, which
+      # takes longer than compiling Invidious itself. It reuses a compiled
+      # program only if the modification times of the sources are unchanged, and
+      # a checkout sets them to the current time. A fixed time is safe because
+      # the cache key contains the hash of the scripts.
+      - name: Cache macro programs
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/crystal/*-scripts-*.cr
+            ~/.cache/crystal/*-ecr-process.cr
+          key: crystal-macros-${{ steps.crystal.outputs.build }}-${{ hashFiles('scripts/*.cr') }}
+
+      - name: Fix the modification times of the macro programs
+        run: touch -d 2000-01-01T00:00:00Z scripts/*.cr
+
+      # Both mostly use a single core, so they run at the same time. The specs
+      # get their own compiler cache to not interfere with the build.
+      - name: Run tests and build
+        run: |
+          CRYSTAL_CACHE_DIR="$RUNNER_TEMP/crystal-spec" crystal spec > "$RUNNER_TEMP/spec.log" 2>&1 &
+          spec_pid=$!
+
+          build_status=0
+          crystal build --warnings all --error-on-warnings --stats --time --progress --error-trace src/invidious.cr || build_status=$?
+
+          spec_status=0
+          wait "$spec_pid" || spec_status=$?
+          echo "::group::crystal spec (exit $spec_status)"
+          cat "$RUNNER_TEMP/spec.log"
+          echo "::endgroup::"
+
+          [ "$spec_status" -eq 0 ] || echo "::error::crystal spec failed with exit code $spec_status"
+          [ "$build_status" -eq 0 ] || echo "::error::crystal build failed with exit code $build_status"
+          [ "$spec_status" -eq 0 ] && [ "$build_status" -eq 0 ]
 
   build-docker:
     strategy:
@@ -96,20 +143,34 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - name: Use ARM64 Dockerfile if ARM64
-        if: ${{ matrix.name == 'ARM64' }}
-        run: sed -i 's/Dockerfile/Dockerfile.arm64/' docker-compose.yml
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # OpenSSL takes minutes to compile and changes only with its version or
+      # with Alpine. Pull requests read this cache but do not write to it.
+      - name: Cache OpenSSL
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: openssl
+          cache-from: type=gha,scope=openssl-${{ matrix.name }}
+          cache-to: type=gha,scope=openssl-${{ matrix.name }},mode=min
 
       - name: Build Docker
-        run: docker compose build
-
-      - name: Change hmac_key on docker-compose.yml
-        run: sed -i '/hmac_key/s/CHANGE_ME!!/docker-build-hmac-key/' docker-compose.yml
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          load: true
+          tags: invidious-ci:latest
+          cache-from: type=gha,scope=openssl-${{ matrix.name }}
 
       - name: Run Docker
-        run: docker compose up -d
+        run: docker compose -f docker-compose.ci.yml up -d --no-build
 
       - name: Test Docker
         id: test
@@ -119,7 +180,7 @@ jobs:
         # Tells Github Actions to always run this step regardless of whether the previous step has failed
         # Without this expression this step would simply be skipped when the previous step fails.
         if: success() || steps.test.conclusion == 'failure'
-        run: docker compose logs
+        run: docker compose -f docker-compose.ci.yml logs
 
   lint:
 
@@ -128,22 +189,21 @@ jobs:
     continue-on-error: true
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           submodules: true
 
       - name: Install Crystal
         id: lint_step_install_crystal
-        uses: crystal-lang/install-crystal@v1.8.3
+        uses: crystal-lang/install-crystal@v1.9.4
         with:
-          crystal: latest
+          crystal: 1.22.3
 
       - name: Cache Shards
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ./lib
-            ./bin
           key: shards-${{ hashFiles('shard.lock') }}-${{ steps.lint_step_install_crystal.outputs.crystal }}
 
       - name: Install Shards
@@ -161,4 +221,4 @@ jobs:
           fi
 
       - name: Run Ameba linter
-        run: bin/ameba
+        uses: crystal-ameba/github-action@v1

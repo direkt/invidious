@@ -11,7 +11,13 @@ class Invidious::Jobs::InstanceListRefreshJob < Invidious::Jobs::BaseJob
 
   def begin
     loop do
-      refresh_instances
+      begin
+        refresh_instances
+      rescue ex : Socket::Addrinfo::Error
+        LOGGER.warn("InstanceListRefreshJob: DNS lookup failed, retrying in 30 seconds: #{ex.message}")
+        sleep 30.seconds
+        next
+      end
       LOGGER.info("InstanceListRefreshJob: Done, sleeping for 30 minutes")
       sleep 30.minute
       Fiber.yield
@@ -37,7 +43,9 @@ class Invidious::Jobs::InstanceListRefreshJob < Invidious::Jobs::BaseJob
         stats = info["stats"]
 
         next unless info["type"] == "https"
-        next if bad_uptime?(info["monitor"])
+        monitor = info["monitor"]?
+        next if monitor.nil? || monitor.raw.nil?
+        next if bad_uptime?(monitor)
         next if outdated?(stats["software"]["version"])
 
         filtered_instance_list << {info["region"].as_s, domain.as_s}
@@ -69,7 +77,7 @@ class Invidious::Jobs::InstanceListRefreshJob < Invidious::Jobs::BaseJob
 
       raw_instance_list = JSON.parse(instance_api_client.get("/instances.json").body).as_a
       instance_api_client.close
-    rescue ex : Socket::ConnectError | IO::TimeoutError | JSON::ParseException
+    rescue Socket::ConnectError | IO::TimeoutError | JSON::ParseException
       raw_instance_list = [] of JSON::Any
     end
 

@@ -1,6 +1,82 @@
 require "html"
 
 module Invidious::Routes::API::V1::Videos
+  private INTERNET_ARCHIVE_URL             = URI.parse("https://archive.org")
+  private CHARS_SAFE                       = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+  private SPONSORBLOCK_API_URL             = URI.parse("https://sponsor.ajay.app")
+  private SPONSORBLOCK_CATEGORIES          = %w(sponsor intro outro interaction selfpromo music_offtopic preview filler exclusive_access poi_highlight)
+  private LIVE_STORYBOARD_INTERVAL_SECONDS = 5.0
+  private LIVE_STORYBOARD_CACHE_TTL        = 30.seconds
+  private LIVE_STORYBOARD_WINDOW_SECONDS   = 30.minutes.total_seconds.to_i
+  private LIVE_STORYBOARD_MAX_IMAGES       = 16_777_216
+  @@live_storyboard_image_cache = {} of String => {Int32, Time}
+
+  private def self.current_host_url(env) : String
+    return HOST_URL if !HOST_URL.empty?
+
+    scheme = env.request.headers["X-Forwarded-Proto"]?.try &.split(',').first.strip
+    scheme ||= (CONFIG.https_only || Kemal.config.ssl) ? "https" : "http"
+
+    host = env.request.headers["Host"]? || "127.0.0.1:#{Kemal.config.port}"
+
+    "#{scheme}://#{host}"
+  end
+
+  private def self.live_storyboard_image_exists?(client : HTTP::Client, sb : Invidious::Videos::Storyboard, index : Int32) : Bool
+    work_url = sb.url.dup
+    work_url.path = sb.url.path.sub("$M", index.to_s)
+
+    client.head(work_url.request_target).status_code < 400
+  rescue
+    false
+  end
+
+  private def self.resolve_live_storyboard_images_count(sb : Invidious::Videos::Storyboard) : Int32
+    cache_key = sb.url.to_s
+    if cached = @@live_storyboard_image_cache[cache_key]?
+      image_count, cached_at = cached
+      return image_count if Time.utc - cached_at < LIVE_STORYBOARD_CACHE_TTL
+      @@live_storyboard_image_cache.delete(cache_key)
+    end
+
+    host = URI.parse("#{sb.url.scheme}://#{sb.url.host}")
+    image_count = make_client(host) do |client|
+      if !live_storyboard_image_exists?(client, sb, 0)
+        0
+      else
+        low = 0
+        high = 1
+
+        while high < LIVE_STORYBOARD_MAX_IMAGES && live_storyboard_image_exists?(client, sb, high)
+          low = high
+          high *= 2
+        end
+
+        if high >= LIVE_STORYBOARD_MAX_IMAGES && live_storyboard_image_exists?(client, sb, high)
+          LIVE_STORYBOARD_MAX_IMAGES
+        else
+          while low + 1 < high
+            mid = (low + high) // 2
+
+            if live_storyboard_image_exists?(client, sb, mid)
+              low = mid
+            else
+              high = mid
+            end
+          end
+
+          low + 1
+        end
+      end
+    end
+
+    if image_count > 0
+      @@live_storyboard_image_cache[cache_key] = {image_count, Time.utc}
+    end
+
+    image_count
+  end
+
   def self.videos(env)
     locale = env.get("preferences").as(Preferences).locale
 
@@ -13,9 +89,9 @@ module Invidious::Routes::API::V1::Videos
     begin
       video = get_video(id, region: region)
     rescue ex : NotFoundException
-      return error_json(404, ex)
+      return Errors.error_json(404, ex)
     rescue ex
-      return error_json(500, ex)
+      return Errors.error_json(500, ex)
     end
 
     return JSON.build do |json|
@@ -29,8 +105,9 @@ module Invidious::Routes::API::V1::Videos
     id = env.params.url["id"]
     region = env.params.query["region"]? || env.params.body["region"]?
 
-    if id.nil? || id.size != 11 || !id.matches?(/^[\w-]+$/)
-      return error_json(400, "Invalid video ID")
+    # Sanity checks
+    unless validate_video_id(id)
+      return Errors.error_json(400, InvalidVideoID.new(id))
     end
 
     # See https://github.com/ytdl-org/youtube-dl/blob/6ab30ff50bf6bd0585927cb73c7421bef184f87a/youtube_dl/extractor/youtube.py#L1354
@@ -43,9 +120,9 @@ module Invidious::Routes::API::V1::Videos
 
     begin
       video = get_video(id, region: region)
-    rescue ex : NotFoundException
+    rescue NotFoundException
       haltf env, 404
-    rescue ex
+    rescue
       haltf env, 500
     end
 
@@ -89,77 +166,84 @@ module Invidious::Routes::API::V1::Videos
       caption = caption[0]
     end
 
-    if CONFIG.use_innertube_for_captions
-      params = Invidious::Videos::Transcript.generate_param(id, caption.language_code, caption.auto_generated)
+    begin
+      if CONFIG.use_innertube_for_captions
+        params = Invidious::Videos::Transcript.generate_param(id, caption.language_code, caption.auto_generated)
 
-      transcript = Invidious::Videos::Transcript.from_raw(
-        YoutubeAPI.get_transcript(params),
-        caption.language_code,
-        caption.auto_generated
-      )
+        transcript = Invidious::Videos::Transcript.from_raw(
+          YoutubeAPI.get_transcript(params),
+          caption.language_code,
+          caption.auto_generated
+        )
 
-      webvtt = transcript.to_vtt
-    else
-      # Timedtext API handling
-      url = URI.parse("#{caption.base_url}&tlang=#{tlang}").request_target
+        webvtt = transcript.to_vtt
+      else
+        # Timedtext API handling
+        url = URI.parse("#{caption.base_url}&tlang=#{tlang}").request_target
 
-      # Auto-generated captions often have cues that aren't aligned properly with the video,
-      # as well as some other markup that makes it cumbersome, so we try to fix that here
-      if caption.name.includes? "auto-generated"
-        caption_xml = YT_POOL.client &.get(url).body
+        # Auto-generated captions often have cues that aren't aligned properly with the video,
+        # as well as some other markup that makes it cumbersome, so we try to fix that here
+        if caption.name.includes? "auto-generated"
+          caption_xml = YT_POOL.client &.get(url).body
 
-        settings_field = {
-          "Kind"     => "captions",
-          "Language" => "#{tlang || caption.language_code}",
-        }
+          settings_field = {
+            "Kind"     => "captions",
+            "Language" => "#{tlang || caption.language_code}",
+          }
 
-        if caption_xml.starts_with?("<?xml")
-          webvtt = caption.timedtext_to_vtt(caption_xml, tlang)
-        else
-          caption_xml = XML.parse(caption_xml)
+          if caption_xml.starts_with?("<?xml")
+            webvtt = caption.timedtext_to_vtt(caption_xml, tlang)
+          else
+            caption_xml = XML.parse(caption_xml)
 
-          webvtt = WebVTT.build(settings_field) do |builder|
-            caption_nodes = caption_xml.xpath_nodes("//transcript/text")
-            caption_nodes.each_with_index do |node, i|
-              start_time = node["start"].to_f.seconds
-              duration = node["dur"]?.try &.to_f.seconds
-              duration ||= start_time
+            webvtt = WebVTT.build(settings_field) do |builder|
+              caption_nodes = caption_xml.xpath_nodes("//transcript/text")
+              caption_nodes.each_with_index do |node, i|
+                start_time = node["start"].to_f.seconds
+                duration = node["dur"]?.try &.to_f.seconds
+                duration ||= start_time
 
-              if caption_nodes.size > i + 1
-                end_time = caption_nodes[i + 1]["start"].to_f.seconds
-              else
-                end_time = start_time + duration
+                if caption_nodes.size > i + 1
+                  end_time = caption_nodes[i + 1]["start"].to_f.seconds
+                else
+                  end_time = start_time + duration
+                end
+
+                text = HTML.unescape(node.content)
+                text = text.gsub(/<font color="#[a-fA-F0-9]{6}">/, "")
+                text = text.gsub(/<\/font>/, "")
+                if md = text.match(/(?<name>.*) : (?<text>.*)/)
+                  text = "<v #{md["name"]}>#{md["text"]}</v>"
+                end
+
+                builder.cue(start_time, end_time, text)
               end
-
-              text = HTML.unescape(node.content)
-              text = text.gsub(/<font color="#[a-fA-F0-9]{6}">/, "")
-              text = text.gsub(/<\/font>/, "")
-              if md = text.match(/(?<name>.*) : (?<text>.*)/)
-                text = "<v #{md["name"]}>#{md["text"]}</v>"
-              end
-
-              builder.cue(start_time, end_time, text)
             end
           end
-        end
-      else
-        uri = URI.parse(url)
-        query_params = uri.query_params
-        query_params["fmt"] = "vtt"
-        uri.query_params = query_params
-        webvtt = YT_POOL.client &.get(uri.request_target).body
-
-        if webvtt.starts_with?("<?xml")
-          webvtt = caption.timedtext_to_vtt(webvtt)
         else
-          # Some captions have "align:[start/end]" and "position:[num]%"
-          # attributes. Those are causing issues with VideoJS, which is unable
-          # to properly align the captions on the video, so we remove them.
-          #
-          # See: https://github.com/iv-org/invidious/issues/2391
-          webvtt = webvtt.gsub(/([0-9:.]{12} --> [0-9:.]{12}).+/, "\\1")
+          uri = URI.parse(url)
+          query_params = uri.query_params
+          query_params["fmt"] = "vtt"
+          uri.query_params = query_params
+          webvtt = YT_POOL.client &.get(uri.request_target).body
+
+          if webvtt.starts_with?("<?xml")
+            webvtt = caption.timedtext_to_vtt(webvtt)
+          else
+            # Some captions have "align:[start/end]" and "position:[num]%"
+            # attributes. Those are causing issues with VideoJS, which is unable
+            # to properly align the captions on the video, so we remove them.
+            #
+            # See: https://github.com/iv-org/invidious/issues/2391
+            webvtt = webvtt.gsub(/([0-9:.]{12} --> [0-9:.]{12}).+/, "\\1")
+          end
         end
       end
+    rescue ex : NotFoundException
+      return Errors.error_json(404, ex)
+    rescue ex
+      LOGGER.warn("captions: #{id}: #{ex.message}")
+      return Errors.error_json(502, "Unable to fetch captions from YouTube.")
     end
 
     if title = env.params.query["title"]?
@@ -183,9 +267,9 @@ module Invidious::Routes::API::V1::Videos
 
     begin
       video = get_video(id, region: region)
-    rescue ex : NotFoundException
+    rescue NotFoundException
       haltf env, 404
-    rescue ex
+    rescue
       haltf env, 500
     end
 
@@ -208,25 +292,60 @@ module Invidious::Routes::API::V1::Videos
 
     # Select a storyboard matching the user's provided width/height
     storyboard = video.storyboards.select { |x| x.width == width || x.height == height }
+
+    if storyboard.empty?
+      # Fall back to nearest storyboard size so a video with only alternate
+      # sprite dimensions (for example livestream thumbnails) can still serve
+      # preview tiles.
+      storyboard = video.storyboards.sort_by do |x|
+        width_delta = width ? (x.width - width).abs : 1_000_000
+        height_delta = height ? (x.height - height).abs : 1_000_000
+        width_delta + height_delta
+      end
+      storyboard = storyboard[0, 1]
+    end
+
     haltf env, 404 if storyboard.empty?
 
     # Alias variable, to make the code below esaier to read
     sb = storyboard[0]
 
     # Some base URL segments that we'll use to craft the final URLs
-    work_url = sb.proxied_url.dup
+    proxied_base = URI.parse(current_host_url(env))
+    work_url = proxied_base.dup
+    work_url.path = sb.proxied_url.path
+    work_url.query = sb.proxied_url.query
     template_path = sb.proxied_url.path
 
     # Initialize cue timing variables
     # NOTE: videojs-vtt-thumbnails gets lost when the cue times don't overlap
     # (i.e: if cue[n] end time is 1:06:25.000, cue[n+1] start time should be 1:06:25.000)
-    time_delta = sb.interval.milliseconds
+    images_count = sb.images_count
+    interval_ms = sb.interval
+    image_indexes = (0...images_count).to_a
+
+    if images_count <= 0
+      available_images_count = resolve_live_storyboard_images_count(sb)
+      haltf env, 404 if available_images_count <= 0
+
+      interval_ms = (LIVE_STORYBOARD_INTERVAL_SECONDS * 1_000).to_i
+      thumbnails_per_image = sb.rows * sb.columns
+      seconds_per_image = LIVE_STORYBOARD_INTERVAL_SECONDS * thumbnails_per_image
+      desired_images_count = (LIVE_STORYBOARD_WINDOW_SECONDS / seconds_per_image).ceil.to_i + 1
+      desired_images_count = {desired_images_count, available_images_count}.min
+
+      first_image_index = {available_images_count - desired_images_count, 0}.max
+      images_count = available_images_count - first_image_index
+      image_indexes = (first_image_index...available_images_count).to_a
+    end
+
+    time_delta = interval_ms.milliseconds
     start_time = 0.milliseconds
     end_time = time_delta
 
     # Build a VTT file for VideoJS-vtt plugin
     vtt_file = WebVTT.build do |vtt|
-      sb.images_count.times do |i|
+      image_indexes.each do |i|
         # Replace the variable component part of the path
         work_url.path = template_path.sub("$M", i)
 
@@ -253,33 +372,31 @@ module Invidious::Routes::API::V1::Videos
   def self.annotations(env)
     env.response.content_type = "text/xml"
 
-    id = env.params.url["id"]
+    video_id = env.params.url["id"]
     source = env.params.query["source"]?
     source ||= "archive"
 
-    if !id.match(/[a-zA-Z0-9_-]{11}/)
+    unless video_id && validate_video_id(video_id)
       haltf env, 400
     end
 
-    annotations = ""
-
     case source
     when "archive"
-      if CONFIG.cache_annotations && (cached_annotation = Invidious::Database::Annotations.select(id))
+      if CONFIG.cache_annotations && (cached_annotation = Invidious::Database::Annotations.select(video_id))
         annotations = cached_annotation.annotations
       else
-        index = CHARS_SAFE.index!(id[0]).to_s.rjust(2, '0')
+        index = CHARS_SAFE.index!(video_id[0]).to_s.rjust(2, '0')
 
         # IA doesn't handle leading hyphens,
         # so we use https://archive.org/details/youtubeannotations_64
         if index == "62"
           index = "64"
-          id = id.sub(/^-/, 'A')
+          video_id = video_id.sub(/^-/, 'A')
         end
 
-        file = URI.encode_www_form("#{id[0, 3]}/#{id}.xml")
+        file = URI.encode_www_form("#{video_id[0, 3]}/#{video_id}.xml")
 
-        location = make_client(ARCHIVE_URL, &.get("/download/youtubeannotations_#{index}/#{id[0, 2]}.tar/#{file}"))
+        location = make_client(INTERNET_ARCHIVE_URL, &.get("/download/youtubeannotations_#{index}/#{video_id[0, 2]}.tar/#{file}"))
 
         if !location.headers["Location"]?
           env.response.status_code = location.status_code
@@ -297,10 +414,10 @@ module Invidious::Routes::API::V1::Videos
 
         annotations = response.body
 
-        cache_annotation(id, annotations)
+        Invidious::Helpers.cache_annotation(video_id, annotations)
       end
     else # "youtube"
-      response = YT_POOL.client &.get("/annotations_invideo?video_id=#{id}")
+      response = YT_POOL.client &.get("/annotations_invideo?video_id=#{video_id}")
 
       if response.status_code != 200
         haltf env, response.status_code
@@ -336,10 +453,24 @@ module Invidious::Routes::API::V1::Videos
     format ||= "json"
 
     action = env.params.query["action"]?
+    # 2026-09-14 TODO: Check if action is or can be used somewhere
+    # as is unused currently, but for some reason is it here.
+    # ameba:disable Lint/UselessAssign
     action ||= "action_get_comments"
 
     continuation = env.params.query["continuation"]?
     sort_by = env.params.query["sort_by"]?.try &.downcase
+
+    # 2026-10-18 TODO: Make a mechanism to remove unused
+    # preferences from PREFS cookie of the clients
+    # when some preferences are changed, like this one
+    # which is a Reedit comments deprecation that appears
+    # on preferences.
+    #
+    # Fallback for API users that still use Reddit as a source
+    if source == "reddit"
+      return Errors.error_json(410, RedditIsDeprecated.new)
+    end
 
     if source == "youtube"
       sort_by ||= "top"
@@ -347,44 +478,53 @@ module Invidious::Routes::API::V1::Videos
       begin
         comments = Comments.fetch_youtube(id, continuation, format, locale, thin_mode, region, sort_by: sort_by)
       rescue ex : NotFoundException
-        return error_json(404, ex)
+        if format == "json"
+          return {"comments" => [] of String}.to_json
+        else
+          return {"contentHtml" => "", "commentCount" => 0}.to_json
+        end
       rescue ex
-        return error_json(500, ex)
+        return Errors.error_json(500, ex)
       end
 
       return comments
-    elsif source == "reddit"
-      sort_by ||= "confidence"
-
-      begin
-        comments, reddit_thread = Comments.fetch_reddit(id, sort_by: sort_by)
-      rescue ex
-        comments = nil
-        reddit_thread = nil
-      end
-
-      if !reddit_thread || !comments
-        return error_json(404, "No reddit threads found")
-      end
-
-      if format == "json"
-        reddit_thread = JSON.parse(reddit_thread.to_json).as_h
-        reddit_thread["comments"] = JSON.parse(comments.to_json)
-
-        return reddit_thread.to_json
-      else
-        content_html = Frontend::Comments.template_reddit(comments, locale)
-        content_html = Comments.fill_links(content_html, "https", "www.reddit.com")
-        content_html = Comments.replace_links(content_html)
-        response = {
-          "title"       => reddit_thread.title,
-          "permalink"   => reddit_thread.permalink,
-          "contentHtml" => content_html,
-        }
-
-        return response.to_json
-      end
     end
+  end
+
+  def self.sponsors(env)
+    env.response.content_type = "application/json"
+
+    id = env.params.url["id"]
+
+    unless validate_video_id(id)
+      return Errors.error_json(400, "Invalid video ID")
+    end
+
+    categories = env.get("preferences").as(Preferences).sponsor_block_categories
+      .select { |category| SPONSORBLOCK_CATEGORIES.includes?(category) }
+    return "[]" if categories.empty?
+
+    uri = sponsorblock_request_url(id, categories)
+
+    begin
+      response = HTTP::Client.get(uri)
+    rescue ex
+      return Errors.error_json(502, "Unable to reach SponsorBlock")
+    end
+
+    case response.status_code
+    when 200
+      return response.body.empty? ? "[]" : response.body
+    when 404
+      return "[]"
+    else
+      return Errors.error_json(response.status_code, response.body.empty? ? "Unable to fetch SponsorBlock data" : response.body)
+    end
+  end
+
+  def self.sponsorblock_request_url(id : String, categories : Array(String)) : URI
+    query = HTTP::Params{"videoID" => id, "categories" => categories.to_json}
+    URI.parse("#{SPONSORBLOCK_API_URL}/api/skipSegments?#{query}")
   end
 
   def self.clips(env)
@@ -397,25 +537,25 @@ module Invidious::Routes::API::V1::Videos
     proxy = {"1", "true"}.any? &.== env.params.query["local"]?
 
     response = YoutubeAPI.resolve_url("https://www.youtube.com/clip/#{clip_id}")
-    return error_json(400, "Invalid clip ID") if response["error"]?
+    return Errors.error_json(400, "Invalid clip ID") if response["error"]?
 
     video_id = response.dig?("endpoint", "watchEndpoint", "videoId").try &.as_s
-    return error_json(400, "Invalid clip ID") if video_id.nil?
+    return Errors.error_json(400, "Invalid clip ID") if video_id.nil?
 
     start_time = nil
     end_time = nil
     clip_title = nil
 
     if params = response.dig?("endpoint", "watchEndpoint", "params").try &.as_s
-      start_time, end_time, clip_title = parse_clip_parameters(params)
+      start_time, end_time, clip_title = Invidious::Videos::Clip.parse_clip_parameters(params)
     end
 
     begin
       video = get_video(video_id, region: region)
     rescue ex : NotFoundException
-      return error_json(404, ex)
+      return Errors.error_json(404, ex)
     rescue ex
-      return error_json(500, ex)
+      return Errors.error_json(500, ex)
     end
 
     return JSON.build do |json|
@@ -447,9 +587,9 @@ module Invidious::Routes::API::V1::Videos
       begin
         video = get_video(id)
       rescue ex : NotFoundException
-        return error_json(404, ex)
+        return Errors.error_json(404, ex)
       rescue ex
-        return error_json(500, ex)
+        return Errors.error_json(500, ex)
       end
 
       response = JSON.build do |json|
@@ -487,14 +627,14 @@ module Invidious::Routes::API::V1::Videos
       begin
         video = get_video(id)
       rescue ex : NotFoundException
-        return error_json(404, ex)
+        return Errors.error_json(404, ex)
       rescue ex
-        return error_json(500, ex)
+        return Errors.error_json(500, ex)
       end
 
       target_transcript = video.captions.select(&.name.== label)
       if target_transcript.empty?
-        return error_json(404, NotFoundException.new("Requested transcript does not exist"))
+        return Errors.error_json(404, NotFoundException.new("Requested transcript does not exist"))
       else
         target_transcript = target_transcript[0]
         lang, auto_generated = target_transcript.language_code, target_transcript.auto_generated
@@ -508,9 +648,10 @@ module Invidious::Routes::API::V1::Videos
         YoutubeAPI.get_transcript(params), lang, auto_generated
       )
     rescue ex : NotFoundException
-      return error_json(404, ex)
+      return Errors.error_json(404, ex)
     rescue ex
-      return error_json(500, ex)
+      LOGGER.warn("transcripts: #{id}: #{ex.message}")
+      return Errors.error_json(502, "Unable to fetch transcript from YouTube.")
     end
 
     return transcript.to_json

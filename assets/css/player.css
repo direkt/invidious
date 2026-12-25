@@ -120,8 +120,12 @@ ul.vjs-menu-content::-webkit-scrollbar {
   order: 6;
 }
 
-.vjs-fullscreen-control {
+.vjs-fill-toggle {
   order: 7;
+}
+
+.vjs-fullscreen-control {
+  order: 8;
 }
 
 .vjs-playback-rate > .vjs-menu {
@@ -219,6 +223,27 @@ ul.vjs-menu-content::-webkit-scrollbar {
   object-fit: cover;
 }
 
+.video-js.vjs-video-fill .vjs-tech {
+  object-fit: cover;
+  object-position: center;
+}
+
+.video-js .vjs-fill-toggle .vjs-icon-placeholder:before {
+  content: 'Fill';
+  font-family: inherit;
+  font-size: 0.8em;
+  font-style: normal;
+  line-height: 3.2;
+}
+
+.video-js .vjs-fill-toggle.vjs-fill-toggle-enabled {
+  color: rgba(0, 182, 240, 1);
+}
+
+.video-js .vjs-fill-toggle.vjs-fill-toggle-enabled .vjs-icon-placeholder:before {
+  content: 'Fit';
+}
+
 .player-dimensions.vjs-fluid {
   padding-top: 82vh;
 }
@@ -238,6 +263,32 @@ video.video-js {
   height: 0;
 }
 
+.sponsor-block-skip-notice {
+  position: absolute;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  max-width: calc(100% - 2rem);
+  padding: 0.45rem 0.9rem;
+  border-radius: 0.4rem;
+  color: #fff;
+  background: rgba(35, 35, 35, 0.85);
+  border: 1px solid rgba(0, 182, 240, 0.7);
+  box-shadow: 0 0.2rem 0.4rem rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  opacity: 0;
+  text-align: center;
+  transition: opacity 0.2s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sponsor-block-skip-notice.active {
+  opacity: 1;
+}
+
 .mobile-operations-bar {
   display: flex;
   position: absolute;
@@ -253,6 +304,31 @@ video.video-js {
   top: 1.5em;
 }
 
+/* Live DVR Controls */
+.video-js .vjs-seek-to-live-control {
+  order: 1;
+  min-width: auto;
+  padding-left: 0.3em;
+  padding-right: 0.5em;
+}
+
+.video-js.vjs-liveui .vjs-time-control,
+.video-js.vjs-liveui .vjs-time-divider {
+  display: block;
+}
+
+.video-js.player-style-youtube.vjs-liveui .vjs-play-progress {
+  background-color: red;
+}
+
+.video-js.player-style-youtube.vjs-liveui:not(.vjs-at-live-edge) .vjs-play-progress {
+  background-color: #cc3333;
+}
+
+.video-js.player-style-invidious.vjs-liveui:not(.vjs-at-live-edge) .vjs-play-progress {
+  background-color: rgba(0, 150, 200, 1);
+}
+
 @media screen and (max-width: 700px) {
   .video-js .vjs-share {
     justify-content: unset;
@@ -263,4 +339,14 @@ video.video-js {
   .vjs-modal-dialog-content {
     overflow-x: hidden;
   }
+}
+
+/* SponsorBlock segment markers on the progress bar */
+.vjs-progress-holder .iv-sb-marker {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  opacity: 0.7;
+  pointer-events: none;
+  z-index: 1;
 }

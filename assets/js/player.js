@@ -1,9 +1,60 @@
 'use strict';
 var player_data = JSON.parse(document.getElementById('player_data').textContent);
 var video_data = JSON.parse(document.getElementById('video_data').textContent);
+var recommendation_watch_recorded = false;
+var recommendation_watch_pending = false;
+var recommendation_watch_seconds = 0;
+
+function maybe_record_recommendation_watch() {
+    if (recommendation_watch_pending || !video_data.recommendation_tracking) return;
+    if (video_data.live_now || !video_data.length_seconds) return;
+
+    var threshold = Math.min(60, Math.max(15, video_data.length_seconds * 0.2));
+    var played = player.played();
+    var seconds = 0;
+    for (var i = 0; i < played.length; i++) {
+        seconds += played.end(i) - played.start(i);
+    }
+    seconds = Math.min(video_data.length_seconds, Math.floor(seconds));
+    if (seconds < threshold || seconds <= recommendation_watch_seconds) return;
+    var completed = seconds >= video_data.length_seconds * 0.9;
+    if (recommendation_watch_recorded && seconds - recommendation_watch_seconds < 30 && !completed) return;
+    // After completion, suppress per-second updates while allowing a final full watch.
+    if (recommendation_watch_recorded && completed &&
+        recommendation_watch_seconds >= video_data.length_seconds * 0.9 &&
+        seconds < video_data.length_seconds && seconds - recommendation_watch_seconds < 30) return;
+
+    recommendation_watch_pending = true;
+    var url = '/recommendation_ajax?action=record_watch&redirect=false&id=' +
+        encodeURIComponent(video_data.id);
+    var payload = 'csrf_token=' + video_data.recommendation_csrf_token +
+        '&watched_seconds=' + encodeURIComponent(seconds);
+
+    helpers.xhr('POST', url, {payload: payload}, {
+        on200: function () {
+            recommendation_watch_pending = false;
+            recommendation_watch_recorded = true;
+            recommendation_watch_seconds = seconds;
+        },
+        onNon200: function () {
+            recommendation_watch_pending = false;
+        },
+        onError: function () {
+            recommendation_watch_pending = false;
+        },
+        onTimeout: function () {
+            recommendation_watch_pending = false;
+        }
+    });
+}
+const CONFIG = JSON.parse(document.getElementById('config').textContent);
 
 var options = {
     liveui: true,
+    liveTracker: {
+        trackingThreshold: 0,
+        liveTolerance: 15
+    },
     playbackRates: [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0],
     fontPercent: [0.5, 0.75, 1.25, 1.5, 1.75, 2, 3, 4],
     windowOpacity: ['0', '0.5', '1'],
@@ -12,6 +63,7 @@ var options = {
     controlBar: {
         children: [
             'playToggle',
+            'seekToLive',
             'volumePanel',
             'currentTimeDisplay',
             'timeDivider',
@@ -43,18 +95,614 @@ embed_url.searchParams.delete('v');
 var short_url = location.origin + '/' + video_data.id + embed_url.search;
 embed_url = location.origin + '/embed/' + video_data.id + embed_url.search;
 
-var save_player_pos_key = 'save_player_pos';
-
-videojs.Vhs.xhr.beforeRequest = function(options) {
-    // set local if requested not videoplayback
-    if (!options.uri.includes('videoplayback')) {
-        if (!options.uri.includes('local=true'))
-            options.uri += '?local=true';
+function append_local_param(uri) {
+    if (!uri || typeof uri !== 'string') {
+        return uri;
     }
+
+    if (uri.includes('local=')) {
+        return uri;
+    }
+
+    try {
+        var parsed = new URL(uri, location.href);
+        parsed.searchParams.set('local', 'true');
+        return parsed.href;
+    } catch (error) {
+        var separator = uri.includes('?') ? '&' : '?';
+        return uri + separator + 'local=true';
+    }
+}
+
+function normalize_request_uri(uri) {
+    if (!uri) {
+        return null;
+    }
+
+    if (typeof uri === 'string') {
+        return uri;
+    }
+
+    if (typeof uri === 'object') {
+        if (typeof uri.href === 'string') {
+            return uri.href;
+        }
+
+        if (typeof uri.toString === 'function') {
+            var as_string = uri.toString();
+
+            if (typeof as_string === 'string' && as_string !== '[object Object]') {
+                return as_string;
+            }
+        }
+    }
+
+    return null;
+}
+
+function rewrite_videoplayback_uri(uri) {
+    try {
+        var parsed = new URL(uri, location.origin);
+
+        if (!parsed.pathname.includes('/videoplayback')) {
+            return append_local_param(uri);
+        }
+
+        var existing_host = parsed.searchParams.get('host');
+        var preserve_host = existing_host ||
+            (parsed.hostname && parsed.hostname !== location.hostname ? parsed.hostname : null);
+
+        var rewritten = new URL(parsed.pathname, location.origin);
+
+        parsed.searchParams.forEach(function (value, name) {
+            if (name !== 'local' && name !== 'host') {
+                rewritten.searchParams.append(name, value);
+            }
+        });
+
+        if (preserve_host) {
+            rewritten.searchParams.set('host', preserve_host);
+        }
+        rewritten.searchParams.set('local', 'true');
+
+        return rewritten.href;
+    } catch (error) {
+        return append_local_param(uri);
+    }
+}
+
+var save_player_pos_key = 'save_player_pos';
+var video_fill_mode_key = 'video_fill_mode';
+
+function should_proxy_request(uri) {
+    if (!uri || typeof uri !== 'string') {
+        return false;
+    }
+
+    if (uri.includes('/videoplayback')) {
+        try {
+            var parsed = new URL(uri, location.origin);
+            var is_local_videoplayback = parsed.origin === location.origin &&
+                parsed.pathname.startsWith('/videoplayback');
+            var pathname = parsed.pathname || '';
+            var is_segment = parsed.searchParams.get('file') === 'seg.ts';
+            var has_sequence = parsed.searchParams.has('sq');
+            var has_inline_sq = /\/sq\/\d+\//.test(pathname);
+
+            if (is_local_videoplayback && (is_segment || has_sequence || has_inline_sq)) {
+                return false;
+            }
+        } catch (error) {
+            if (uri.startsWith(location.origin + '/videoplayback') &&
+                (uri.includes('file=seg.ts') || /\/sq\/\d+\//.test(uri))) {
+                return false;
+            }
+        }
+    }
+
+    if (uri.includes('local=true')) {
+        return true;
+    }
+
+    if (player && typeof player.currentSrc === 'function') {
+        var current_src = player.currentSrc();
+
+        if (typeof current_src === 'string' && current_src.includes('local=true')) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function rewrite_request(options) {
+    // Only proxy requests that belong to a source already using local playback.
+    // Avoid re-proxying live HLS segment URLs that already point at the local
+    // /videoplayback endpoint.
+    if (!options) {
+        return options;
+    }
+
+    var uri = normalize_request_uri(options.uri || options.url);
+    if (!uri) {
+        return options;
+    }
+
+    if (!should_proxy_request(uri)) {
+        return options;
+    }
+
+    uri = (uri.includes('videoplayback')
+        ? rewrite_videoplayback_uri(uri)
+        : append_local_param(uri));
+
+    if (options.uri) {
+        options.uri = uri;
+    }
+    if (options.url) {
+        options.url = uri;
+    }
+
     return options;
-};
+}
+
+function get_video_fill_mode() {
+    return helpers.storage.get(video_fill_mode_key) === true;
+}
+
+function set_video_fill_mode(enabled) {
+    helpers.storage.set(video_fill_mode_key, enabled);
+}
+
+function apply_video_fill_mode(player, enabled) {
+    if (enabled) {
+        player.addClass('vjs-video-fill');
+    } else {
+        player.removeClass('vjs-video-fill');
+    }
+
+    var control_bar = player.getChild('controlBar');
+    var fill_toggle = control_bar && control_bar.getChild('fillToggle');
+
+    if (fill_toggle && typeof fill_toggle.updateState === 'function') {
+        fill_toggle.updateState(enabled);
+    }
+}
+
+function patch_vtt_thumbnails_plugin(plugin) {
+    if (!plugin || plugin._invidious_live_patch_applied) {
+        return;
+    }
+
+    plugin._invidious_live_patch_applied = true;
+
+    plugin.getTimelineDuration = function () {
+        var duration = this.player.duration();
+        var seekable = this.player.seekable && this.player.seekable();
+        var isLive = this.player.liveTracker && this.player.liveTracker.isLive && this.player.liveTracker.isLive();
+
+        if (seekable && seekable.length > 0 && (isLive || !isFinite(duration))) {
+            return seekable.end(seekable.length - 1) - seekable.start(0);
+        }
+
+        return duration;
+    };
+
+    plugin.updateThumbnailStyle = function (x, width) {
+        var duration = this.getTimelineDuration();
+        if (!isFinite(duration) || duration <= 0) {
+            return this.hideThumbnailHolder();
+        }
+
+        var fraction = x / width;
+        var time = fraction * duration;
+
+        var currentStyle = this.getStyleForTime(time);
+
+        if (!currentStyle) {
+            return this.hideThumbnailHolder();
+        }
+
+        var xPos = (1 - (width - x) / width) * width;
+
+        this.thumbnailHolder.style.transform = 'translateX(' + xPos + 'px)';
+        this.thumbnailHolder.style.marginLeft = '-' + parseInt(currentStyle.width) / 2 + 'px';
+
+        if (this.lastStyle && this.lastStyle === currentStyle) {
+            return;
+        }
+        this.lastStyle = currentStyle;
+
+        for (var style in currentStyle) {
+            if (currentStyle.hasOwnProperty(style)) {
+                this.thumbnailHolder.style[style] = currentStyle[style];
+            }
+        }
+    };
+
+    plugin.getSecondsFromTimestamp = function (timestamp) {
+        var timestampParts = this.doconstructTimestamp(timestamp);
+        return timestampParts.hours * (60 * 60) +
+            timestampParts.minutes * 60 +
+            timestampParts.seconds +
+            timestampParts.milliseconds / 1000;
+    };
+}
+
+function same_dash_quality_group(first, second) {
+    if (!first || !second) {
+        return false;
+    }
+
+    if (first.height && second.height) {
+        return first.height === second.height;
+    }
+
+    if (first.bitrate && second.bitrate) {
+        return first.bitrate === second.bitrate;
+    }
+
+    return false;
+}
+
+function update_http_source_selector_menu(player) {
+    if (!player) {
+        return;
+    }
+    var control_bar = player.getChild && player.getChild('controlBar');
+    var source_button = control_bar && control_bar.getChild && control_bar.getChild('SourceMenuButton');
+
+    if (!source_button) {
+        return;
+    }
+
+    if (typeof source_button.update === 'function') {
+        source_button.update();
+    }
+
+    if (Array.isArray(source_button.items)) {
+        source_button.items.forEach(function (item) {
+            if (item && typeof item.update === 'function') {
+                item.update();
+            }
+        });
+    }
+}
+
+function dash_option_is_selected(levels, optionLevel, optionIndex) {
+    var levelList = Array.from(levels);
+    var autoSelected = levelList.length > 0 && levelList.every(function (level) {
+        return level.enabled;
+    });
+
+    if (optionIndex === levelList.length) {
+        return autoSelected;
+    }
+
+    if (!optionLevel) {
+        return false;
+    }
+
+    if (!autoSelected) {
+        return levelList.some(function (level) {
+            return level.enabled && same_dash_quality_group(level, optionLevel);
+        });
+    }
+
+    var selectedLevel = levelList[levels.selectedIndex];
+    return !!(selectedLevel && same_dash_quality_group(selectedLevel, optionLevel));
+}
+
+function set_enabled_dash_quality(levels, targetIndex) {
+    var levelList = Array.from(levels);
+    var targetLevel = levelList[targetIndex];
+
+    if (!targetLevel) {
+        return;
+    }
+
+    levelList.forEach(function (level, index) {
+        if (same_dash_quality_group(level, targetLevel)) {
+            level.enabled = true;
+        } else if (!targetLevel.height && !targetLevel.bitrate) {
+            level.enabled = (index === targetIndex);
+        } else {
+            level.enabled = false;
+        }
+    });
+}
+
+function apply_dash_quality_preference(player, preference) {
+    if (preference === 'auto') {
+        return;
+    }
+
+    var levels = player.qualityLevels();
+    var indexedLevels = Array.from(levels)
+        .map(function (level, index) {
+            return {level: level, index: index};
+        })
+        .filter(function (entry) {
+            return Number.isFinite(entry.level.height) || Number.isFinite(entry.level.bitrate);
+        })
+        .sort(function (a, b) {
+            var aValue = Number.isFinite(a.level.height) ? a.level.height : a.level.bitrate;
+            var bValue = Number.isFinite(b.level.height) ? b.level.height : b.level.bitrate;
+            return aValue - bValue;
+        });
+
+    if (!indexedLevels.length) {
+        return;
+    }
+
+    var targetEntry;
+
+    switch (preference) {
+        case 'best':
+            targetEntry = indexedLevels[indexedLevels.length - 1];
+            break;
+        case 'worst':
+            targetEntry = indexedLevels[0];
+            break;
+        default: {
+            var targetHeight = parseInt(preference, 10);
+            if (!Number.isFinite(targetHeight)) {
+                return;
+            }
+
+            indexedLevels.forEach(function (entry) {
+                if (Number.isFinite(entry.level.height) && entry.level.height <= targetHeight) {
+                    targetEntry = entry;
+                }
+            });
+
+            if (!targetEntry) {
+                targetEntry = indexedLevels[0];
+            }
+        }
+    }
+
+    if (!targetEntry) {
+        return;
+    }
+
+    set_enabled_dash_quality(levels, targetEntry.index);
+    update_http_source_selector_menu(player);
+}
+
+function patch_http_source_selector_plugin() {
+    var MenuItem = videojs.getComponent('MenuItem');
+    var SourceMenuItem = videojs.getComponent('SourceMenuItem');
+    var SourceMenuButton = videojs.getComponent('SourceMenuButton');
+
+    if (!MenuItem || !SourceMenuItem || !SourceMenuButton || SourceMenuItem.prototype._invidiousPatched) {
+        return;
+    }
+
+    SourceMenuItem.prototype._invidiousPatched = true;
+
+    SourceMenuItem.prototype.handleClick = function () {
+        var selected = this.options_;
+        var levels = this.player().qualityLevels();
+        var levelList = Array.from(levels);
+
+        MenuItem.prototype.handleClick.call(this);
+
+        if (selected.index === levelList.length) {
+            levelList.forEach(function (level) {
+                level.enabled = true;
+            });
+        } else {
+            set_enabled_dash_quality(levels, selected.index);
+        }
+
+        update_http_source_selector_menu(this.player());
+    };
+
+    SourceMenuItem.prototype.update = function () {
+        var levels = this.player().qualityLevels();
+        var levelList = Array.from(levels);
+        var optionLevel = levelList[this.options_.index];
+        this.selected(dash_option_is_selected(levels, optionLevel, this.options_.index));
+    };
+
+    SourceMenuButton.prototype.createItems = function () {
+        var menuItems = [];
+        var levels = this.player().qualityLevels();
+        var levelList = Array.from(levels);
+        var labels = [];
+
+        for (var i = 0; i < levelList.length; i++) {
+            var index = levelList.length - (i + 1);
+            var level = levelList[index];
+            var label = '' + index;
+            var sortVal = index;
+
+            if (level.height) {
+                label = level.height + 'p';
+                sortVal = parseInt(level.height, 10);
+            } else if (level.bitrate) {
+                label = Math.floor(level.bitrate / 1e3) + ' kbps';
+                sortVal = parseInt(level.bitrate, 10);
+            }
+
+            if (labels.indexOf(label) >= 0) {
+                continue;
+            }
+
+            labels.push(label);
+            menuItems.push(new SourceMenuItem(this.player_, {
+                label: label,
+                index: index,
+                selected: dash_option_is_selected(levels, level, index),
+                sortVal: sortVal
+            }));
+        }
+
+        if (levelList.length > 1) {
+            menuItems.push(new SourceMenuItem(this.player_, {
+                label: 'Auto',
+                index: levelList.length,
+                selected: dash_option_is_selected(levels, null, levelList.length),
+                sortVal: 99999
+            }));
+        }
+
+        menuItems.sort(function (a, b) {
+            if (a.options_.sortVal < b.options_.sortVal) {
+                return 1;
+            } else if (a.options_.sortVal > b.options_.sortVal) {
+                return -1;
+            } else {
+                return 0;
+            }
+        });
+
+        return menuItems;
+    };
+}
+
+if (videojs.Vhs) {
+    if (!videojs.Vhs.xhr) {
+        videojs.Vhs.xhr = {};
+    }
+    videojs.Vhs.xhr.beforeRequest = rewrite_request;
+
+    // Audio-only mode (listen=1) is bandwidth-cheap, so buffer aggressively
+    // to survive short network dropouts. These globals are honored by VHS
+    // when it schedules its next segment fetch. Only bump for VOD — live
+    // streams must stay near the edge.
+    if (video_data && video_data.params && video_data.params.listen && !video_data.live_now) {
+        try {
+            videojs.Vhs.GOAL_BUFFER_LENGTH = 120;      // default: 30
+            videojs.Vhs.MAX_GOAL_BUFFER_LENGTH = 240;  // default: 60
+            videojs.Vhs.BUFFER_LOW_WATER_LINE = 10;    // default: 0
+            videojs.Vhs.MAX_BUFFER_LOW_WATER_LINE = 60;
+        } catch (e) {
+            // Older VHS builds may not expose these as settable; ignore.
+        }
+    }
+}
+
+if (!video_data.params.listen) {
+    const Button = videojs.getComponent('Button');
+    const FillToggle = videojs.extend(Button, {
+        constructor: function (player, options) {
+            Button.call(this, player, options);
+            this.addClass('vjs-fill-toggle');
+            this.updateState(get_video_fill_mode());
+        },
+
+        handleClick: function () {
+            var enabled = !this.player_.hasClass('vjs-video-fill');
+            set_video_fill_mode(enabled);
+            apply_video_fill_mode(this.player_, enabled);
+            this.updateState(enabled);
+        },
+
+        updateState: function (enabled) {
+            if (enabled) {
+                this.addClass('vjs-fill-toggle-enabled');
+            } else {
+                this.removeClass('vjs-fill-toggle-enabled');
+            }
+            this.controlText(enabled ? 'Fit video inside player' : 'Fill video frame');
+            this.el().setAttribute('title', enabled ? 'Fit video inside player' : 'Fill video frame');
+            this.el().setAttribute('aria-pressed', enabled ? 'true' : 'false');
+        }
+    });
+
+    videojs.registerComponent('fillToggle', FillToggle);
+    options.controlBar.children.splice(options.controlBar.children.length - 1, 0, 'fillToggle');
+}
+
+// Buffer limits
+if (CONFIG.videojs.goal_buffer_length) {
+    videojs.Vhs.GOAL_BUFFER_LENGTH = CONFIG.videojs.goal_buffer_length;
+}
+if (CONFIG.videojs.max_goal_buffer_length) {
+    videojs.Vhs.MAX_GOAL_BUFFER_LENGTH = CONFIG.videojs.max_goal_buffer_length;
+}
 
 var player = videojs('player', options);
+
+player.ready(function () {
+    if (!video_data.params.listen) {
+        apply_video_fill_mode(player, get_video_fill_mode());
+    }
+
+    if (player.tech_ && player.tech_.vhs && player.tech_.vhs.xhr) {
+        player.tech_.vhs.xhr.beforeRequest = rewrite_request;
+    }
+
+    if (video_data.live_now) {
+        patch_live_dvr_sync(player);
+    }
+});
+
+// With our server-synthesized DVR backfill, VHS buffers a segment near the
+// end of the playlist first. It records that segment.start at a small MSE
+// time (e.g. 5s), picks it as the sync anchor, and computes expired ~=
+// (segmentIndex * targetDuration). seekable then collapses to an inverted
+// range and the player can't scrub backward through the DVR window.
+//
+// Pin playlist.syncInfo to {mediaSequence, time: 0} after every refresh so
+// VHS keeps anchoring segment[0] to time 0, and seekable stays
+// [0, (segments - 3) * targetDuration].
+function patch_live_dvr_sync(player) {
+    var tech = player.tech({ IWillNotUseThisInPlugins: true });
+    var vhs = tech && tech.vhs;
+    var mpc = vhs && vhs.masterPlaylistController_;
+    var loader = mpc && mpc.masterPlaylistLoader_;
+    if (!loader) {
+        return;
+    }
+
+    var jumped_to_edge = false;
+
+    var pin_sync_info = function () {
+        var media = loader.media && loader.media();
+        if (!media || media.endList || !media.segments || !media.segments.length) {
+            return;
+        }
+        var desired_time = 0;
+        var desired_seq = media.mediaSequence;
+        var cur = media.syncInfo;
+        if (!cur || cur.mediaSequence !== desired_seq || cur.time !== desired_time) {
+            media.syncInfo = { mediaSequence: desired_seq, time: desired_time };
+            var sync_ctrl = mpc.syncController_;
+            if (sync_ctrl && typeof sync_ctrl.trigger === 'function') {
+                sync_ctrl.trigger('syncinfoupdate');
+            }
+        }
+
+        // VHS decides the initial buffer position before our syncInfo patch
+        // lands, so it starts at time 0 (= oldest synthetic segment). Once
+        // syncInfo is pinned, seekable becomes [0, (N-3)*targetDuration];
+        // snap to the live edge so playback begins there, not 3600s behind.
+        if (!jumped_to_edge) {
+            var target_duration = media.targetDuration || 5;
+            var live_edge = Math.max(
+                0,
+                (media.segments.length - 3) * target_duration
+            );
+            if (live_edge > 30) {
+                jumped_to_edge = true;
+                var do_seek = function () {
+                    try { player.currentTime(live_edge); } catch (e) { /* ignore */ }
+                };
+                if (player.readyState() >= 1) {
+                    do_seek();
+                } else {
+                    player.one('loadedmetadata', do_seek);
+                }
+            }
+        }
+    };
+
+    loader.on('loadedplaylist', pin_sync_info);
+    pin_sync_info();
+}
 
 player.on('error', function () {
     if (video_data.params.quality === 'dash') return;
@@ -70,7 +718,7 @@ player.on('error', function () {
     if (localNotDisabled) {
         // add local=true to all current sources
         player.src(player.currentSources().map(function (source) {
-            source.src += '&local=true';
+            source.src = source.src.includes('local=') ? source.src : append_local_param(source.src);
             return source;
         }));
     } else if (reloadMakesSense) {
@@ -104,14 +752,15 @@ if (video_data.params.quality === 'dash') {
  *
  * @param {String} url
  * @param {String} [base]
+ * @param {'t' | 'start'} param
  * @returns {URL} urlWithTimeArg
  */
-function addCurrentTimeToURL(url, base) {
+function addCurrentTimeToURL(url, base, param = 't') {
     var urlUsed = new URL(url, base);
     urlUsed.searchParams.delete('start');
     var currentTime = Math.ceil(player.currentTime());
     if (currentTime > 0)
-        urlUsed.searchParams.set('t', currentTime);
+        urlUsed.searchParams.set(param, currentTime);
     else if (urlUsed.searchParams.has('t'))
         urlUsed.searchParams.delete('t');
     return urlUsed;
@@ -132,7 +781,8 @@ var timeupdate_last_ts = 5;
 player.on('timeupdate', function () {
     // Only update once every second
     let current_ts = Math.floor(player.currentTime());
-    if (current_ts > timeupdate_last_ts) timeupdate_last_ts = current_ts;
+    maybe_record_recommendation_watch();
+    if (current_ts != timeupdate_last_ts) timeupdate_last_ts = current_ts;
     else return;
 
     // YouTube links
@@ -143,11 +793,11 @@ player.on('timeupdate', function () {
             let base_url_yt_watch = elem_yt_watch.getAttribute('data-base-url');
             elem_yt_watch.href = addCurrentTimeToURL(base_url_yt_watch);
         }
-        
+
         let elem_yt_embed = document.getElementById('link-yt-embed');
         if (elem_yt_embed) {
             let base_url_yt_embed = elem_yt_embed.getAttribute('data-base-url');
-            elem_yt_embed.href = addCurrentTimeToURL(base_url_yt_embed);
+            elem_yt_embed.href = addCurrentTimeToURL(base_url_yt_embed, undefined, 'start');
         }
     }
 
@@ -160,11 +810,17 @@ player.on('timeupdate', function () {
         let base_url_iv_embed = elem_iv_embed.getAttribute('data-base-url');
         elem_iv_embed.href = addCurrentTimeToURL(base_url_iv_embed, domain);
     }
-    
+
     let elem_iv_other = document.getElementById('link-iv-other');
     if (elem_iv_other) {
         let base_url_iv_other = elem_iv_other.getAttribute('data-base-url');
         elem_iv_other.href = addCurrentTimeToURL(base_url_iv_other, domain);
+    }
+
+    let elem_iv_listen = document.getElementById('link-iv-listen');
+    if (elem_iv_listen) {
+        let base_url_iv_listen = elem_iv_listen.getAttribute('data-base-url');
+        elem_iv_listen.href = addCurrentTimeToURL(base_url_iv_listen, domain);
     }
 });
 
@@ -210,6 +866,7 @@ if (isMobile()) {
 
     if (!video_data.params.listen && video_data.params.quality === 'dash') buttons.push('audioTrackButton');
     if (video_data.params.listen || video_data.params.quality !== 'dash') buttons.push('qualitySelector');
+    if (!video_data.params.listen) buttons.push('fillToggle');
 
     // Create new control bar object for operation buttons
     const ControlBar = videojs.getComponent('controlBar');
@@ -403,39 +1060,31 @@ if (video_data.params.autoplay) {
 
 if (!video_data.params.listen && video_data.params.quality === 'dash') {
     player.httpSourceSelector();
+    patch_http_source_selector_plugin();
 
     if (video_data.params.quality_dash !== 'auto') {
         player.ready(function () {
-            player.on('loadedmetadata', function () {
-                const qualityLevels = Array.from(player.qualityLevels()).sort(function (a, b) {return a.height - b.height;});
-                let targetQualityLevel;
-                switch (video_data.params.quality_dash) {
-                    case 'best':
-                        targetQualityLevel = qualityLevels.length - 1;
-                        break;
-                    case 'worst':
-                        targetQualityLevel = 0;
-                        break;
-                    default:
-                        const targetHeight = parseInt(video_data.params.quality_dash);
-                        for (let i = 0; i < qualityLevels.length; i++) {
-                            if (qualityLevels[i].height <= targetHeight)
-                                targetQualityLevel = i;
-                            else
-                                break;
-                        }
-                }
-                qualityLevels.forEach(function (level, index) {
-                    level.enabled = (index === targetQualityLevel);
-                });
-            });
+            var qualityLevels = player.qualityLevels();
+            var applyDashQuality = function () {
+                apply_dash_quality_preference(player, video_data.params.quality_dash);
+            };
+
+            player.on('loadedmetadata', applyDashQuality);
+            qualityLevels.on('addqualitylevel', applyDashQuality);
         });
     }
 }
 
+var storyboard_src = '/api/v1/storyboards/' + video_data.id + '?height=90';
 player.vttThumbnails({
-    src: '/api/v1/storyboards/' + video_data.id + '?height=90',
+    src: storyboard_src,
     showTimestamp: true
+});
+
+player.ready(function () {
+    if (player.vttThumbnails && typeof player.vttThumbnails.src === 'function') {
+        patch_vtt_thumbnails_plugin(player.vttThumbnails);
+    }
 });
 
 // Enable annotations
@@ -492,10 +1141,18 @@ function toggle_muted() {
 }
 
 function skip_seconds(delta) {
-    const duration = player.duration();
     const curTime = player.currentTime();
     let newTime = curTime + delta;
-    newTime = helpers.clamp(newTime, 0, duration);
+
+    if (player.liveTracker && player.liveTracker.isLive()) {
+        var seekable = player.seekable();
+        if (seekable && seekable.length > 0) {
+            newTime = helpers.clamp(newTime, seekable.start(0), seekable.end(seekable.length - 1));
+        }
+    } else {
+        newTime = helpers.clamp(newTime, 0, player.duration());
+    }
+
     player.currentTime(newTime);
 }
 
@@ -508,6 +1165,35 @@ function save_video_time(seconds) {
     const all_video_times = get_all_video_times();
     all_video_times[video_data.id] = seconds;
     helpers.storage.set(save_player_pos_key, all_video_times);
+    update_continue_watching(seconds);
+}
+
+function update_continue_watching(seconds) {
+    if (!video_data.id || !video_data.length_seconds) return;
+    // Skip livestreams and near-complete videos
+    if (video_data.live_now) return;
+    if (seconds < 5) return;
+
+    var entries = helpers.storage.get('continue_watching') || [];
+    if (!Array.isArray(entries)) entries = [];
+    // Drop any existing entry for this id
+    entries = entries.filter(function (e) { return e && e.id !== video_data.id; });
+    if (seconds >= video_data.length_seconds - 20) {
+        helpers.storage.set('continue_watching', entries);
+        return;
+    }
+    entries.unshift({
+        id: video_data.id,
+        title: video_data.title || '',
+        author: video_data.author || '',
+        ucid: video_data.ucid || '',
+        duration: video_data.length_seconds,
+        position: seconds,
+        ts: Math.floor(Date.now() / 1000)
+    });
+    // Cap the list
+    if (entries.length > 24) entries.length = 24;
+    helpers.storage.set('continue_watching', entries);
 }
 
 function get_video_time() {
@@ -523,9 +1209,16 @@ function remove_all_video_times() {
 }
 
 function set_time_percent(percent) {
-    const duration = player.duration();
-    const newTime = duration * (percent / 100);
-    player.currentTime(newTime);
+    if (player.liveTracker && player.liveTracker.isLive()) {
+        var seekable = player.seekable();
+        if (seekable && seekable.length > 0) {
+            var start = seekable.start(0);
+            var end = seekable.end(seekable.length - 1);
+            player.currentTime(start + (end - start) * (percent / 100));
+        }
+    } else {
+        player.currentTime(player.duration() * (percent / 100));
+    }
 }
 
 function play()  { player.play(); }
@@ -599,6 +1292,12 @@ function update_captions() {
 }
 
 function toggle_fullscreen() {
+    // if fullscreen is handled by the browser
+    if (document.fullscreenElement === document.querySelector('#player_html5_api')) {
+        document.exitFullscreen();
+        return;
+    }
+    // otherwise handle by videojs
     player.isFullscreen() ? player.exitFullscreen() : player.requestFullscreen();
 }
 
@@ -628,7 +1327,7 @@ function toggle_caption_window() {
     player.textTrackSettings.setValues({ windowOpacity: options.windowOpacity[newIndex] });
     update_captions();
 }
-  
+
 function toggle_caption_opacity() {
     const numOptions = options.textOpacity.length;
     const textOpacity = player.textTrackSettings.getValues().textOpacity || '1';
@@ -638,7 +1337,64 @@ function toggle_caption_opacity() {
     update_captions();
 }
 
+function toggle_shortcut_help() {
+    var existing = document.getElementById('iv-shortcut-help');
+    if (existing) { existing.remove(); return; }
+
+    var shortcuts = [
+        ['Space / k', 'Play / pause'],
+        ['f', 'Fullscreen'],
+        ['m', 'Mute'],
+        ['c', 'Toggle captions'],
+        ['j / l', 'Skip \u221210s / +10s'],
+        ['\u2190 / \u2192', 'Skip \u22125s / +5s'],
+        ['\u2191 / \u2193', 'Volume up / down'],
+        ['0\u20139', 'Jump to 0%\u2013 90%'],
+        [', / .', 'Previous / next frame (paused)'],
+        ['< / >', 'Slower / faster playback'],
+        ['- / =', 'Smaller / larger captions'],
+        ['w', 'Toggle caption window'],
+        ['o', 'Cycle caption opacity'],
+        ['N', 'Next video'],
+        ['End', 'Seek to live edge (live only)'],
+        ['[ / ]', 'SponsorBlock: mark segment start / end'],
+        ['?', 'Toggle this help']
+    ];
+
+    var overlay = document.createElement('div');
+    overlay.id = 'iv-shortcut-help';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Keyboard shortcuts');
+
+    var rows = shortcuts.map(function (row) {
+        return '<tr><th scope="row"><kbd>' + row[0] + '</kbd></th><td>' + row[1] + '</td></tr>';
+    }).join('');
+
+    overlay.innerHTML =
+        '<div class="iv-shortcut-help-panel">' +
+            '<div class="iv-shortcut-help-header">' +
+                '<h3>Keyboard shortcuts</h3>' +
+                '<button type="button" class="iv-shortcut-help-close" aria-label="Close">\u00d7</button>' +
+            '</div>' +
+            '<table class="iv-shortcut-help-table"><tbody>' + rows + '</tbody></table>' +
+        '</div>';
+
+    overlay.addEventListener('click', function (ev) {
+        if (ev.target === overlay || ev.target.classList.contains('iv-shortcut-help-close')) {
+            overlay.remove();
+        }
+    });
+
+    document.body.appendChild(overlay);
+}
+
 addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+        var helpOpen = document.getElementById('iv-shortcut-help');
+        if (helpOpen) { helpOpen.remove(); e.preventDefault(); return; }
+    }
+
     if (e.target.tagName.toLowerCase() === 'input') {
         // Ignore input when focus is on certain elements, e.g. form fields.
         return;
@@ -731,14 +1487,22 @@ addEventListener('keydown', function (e) {
         case ',': action = function () { pause(); skip_seconds(-1/29.97); }; break;
         case '.': action = function () { pause(); skip_seconds( 1/29.97); }; break;
 
+        case 'End':
+            if (player.liveTracker && player.liveTracker.isLive()) {
+                action = function () { player.liveTracker.seekToLiveEdge(); };
+            }
+            break;
+
         case '>': action = increase_playback_rate.bind(this, 1); break;
         case '<': action = increase_playback_rate.bind(this, -1); break;
-        
+
         case '=': action = increase_caption_size.bind(this, 1); break;
         case '-': action = increase_caption_size.bind(this, -1); break;
 
         case 'w': action = toggle_caption_window; break;
         case 'o': action = toggle_caption_opacity; break;
+
+        case '?': action = toggle_shortcut_help; break;
 
         default:
             console.info('Unhandled key down event: %s:', decoratedKey, e);

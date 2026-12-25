@@ -1,4 +1,13 @@
 module Invidious::Routes::Images
+  private COVER_THUMBNAIL_NAMES         = ["maxres", "maxresdefault", "sddefault", "hqdefault", "mqdefault", "default"] of String
+  private MISSING_THUMBNAIL_PLACEHOLDER = <<-SVG
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" width="320" height="180" preserveAspectRatio="none" role="img" aria-label="Thumbnail unavailable">
+    <rect width="320" height="180" fill="#e5e7eb"/>
+    <rect x="1.5" y="1.5" width="317" height="177" rx="10" fill="none" stroke="#9ca3af" stroke-width="3" stroke-dasharray="8 7"/>
+    <path d="M132 66v48l42-24z" fill="#6b7280"/>
+  </svg>
+  SVG
+
   # Avatars, banners and other large image assets.
   def self.ggpht(env)
     url = env.request.path.lchop("/ggpht")
@@ -15,7 +24,7 @@ module Invidious::Routes::Images
       GGPHT_POOL.client &.get(url, headers) do |resp|
         return self.proxy_image(env, resp)
       end
-    rescue ex
+    rescue
     end
   end
 
@@ -46,12 +55,12 @@ module Invidious::Routes::Images
         env.response.headers["Connection"] = "close"
         return self.proxy_image(env, resp)
       end
-    rescue ex
+    rescue
     end
   end
 
   # ??? maybe also for storyboards?
-  def self.s_p_image(env)
+  def self.s_p_image(env, authority = "i9")
     id = env.params.url["id"]
     name = env.params.url["name"]
     url = env.request.resource
@@ -65,11 +74,21 @@ module Invidious::Routes::Images
     end
 
     begin
-      get_ytimg_pool("i9").client &.get(url, headers) do |resp|
+      get_ytimg_pool(authority).client &.get(url, headers) do |resp|
         return self.proxy_image(env, resp)
       end
-    rescue ex
+    rescue
     end
+  end
+
+  # Both pl_c and tvfilm_banner use the same logic used in s_p_image(env)
+  # just with a different authority ("i").
+  def self.pl_c_image(env)
+    self.s_p_image(env, "i")
+  end
+
+  def self.tvfilm_banner_image(env)
+    self.s_p_image(env, "i")
   end
 
   def self.yts_image(env)
@@ -96,9 +115,9 @@ module Invidious::Routes::Images
           break
         end
 
-        proxy_file(response, env)
+        Invidious::Helpers.proxy_file(response, env)
       end
-    rescue ex
+    rescue
     end
   end
 
@@ -108,18 +127,6 @@ module Invidious::Routes::Images
 
     headers = HTTP::Headers.new
 
-    if name == "maxres.jpg"
-      build_thumbnails(id).each do |thumb|
-        thumbnail_resource_path = "/vi/#{id}/#{thumb[:url]}.jpg"
-        if get_ytimg_pool("i").client &.head(thumbnail_resource_path, headers).status_code == 200
-          name = thumb[:url] + ".jpg"
-          break
-        end
-      end
-    end
-
-    url = "/vi/#{id}/#{name}"
-
     REQUEST_HEADERS_WHITELIST.each do |header|
       if env.request.headers[header]?
         headers[header] = env.request.headers[header]
@@ -127,11 +134,52 @@ module Invidious::Routes::Images
     end
 
     begin
-      get_ytimg_pool("i").client &.get(url, headers) do |resp|
-        return self.proxy_image(env, resp)
+      fallback_names = thumbnail_fallback_names(name)
+      fallback_names.each_with_index do |thumbnail_name, index|
+        url = "/vi/#{id}/#{thumbnail_name}"
+
+        get_ytimg_pool("i").client &.get(url, headers) do |resp|
+          next if resp.status_code == 404 && index < fallback_names.size - 1
+          return self.missing_thumbnail(env) if resp.status_code == 404 && fallback_names.size > 1
+
+          return self.proxy_image(env, resp)
+        end
       end
-    rescue ex
+    rescue
     end
+  end
+
+  private def self.thumbnail_fallback_names(name : String) : Array(String)
+    return [name] of String unless name.ends_with?(".jpg")
+
+    requested_name = name.rchop(".jpg")
+    requested_index = COVER_THUMBNAIL_NAMES.index(requested_name)
+    return [name] of String unless requested_index
+
+    fallbacks = [name]
+
+    if requested_index > 0
+      COVER_THUMBNAIL_NAMES[0, requested_index].reverse_each do |thumbnail_name|
+        fallbacks << "#{thumbnail_name}.jpg"
+      end
+    end
+
+    remaining = COVER_THUMBNAIL_NAMES.size - requested_index - 1
+    if remaining > 0
+      COVER_THUMBNAIL_NAMES[requested_index + 1, remaining].each do |thumbnail_name|
+        fallbacks << "#{thumbnail_name}.jpg"
+      end
+    end
+
+    fallbacks
+  end
+
+  private def self.missing_thumbnail(env)
+    env.response.status_code = 200
+    env.response.content_type = "image/svg+xml"
+    env.response.headers["Access-Control-Allow-Origin"] = "*"
+    env.response.headers["Cache-Control"] = "public, max-age=7200"
+    env.response.print MISSING_THUMBNAIL_PLACEHOLDER
   end
 
   private def self.proxy_image(env, response)
@@ -144,10 +192,6 @@ module Invidious::Routes::Images
 
     env.response.headers["Access-Control-Allow-Origin"] = "*"
 
-    if response.status_code >= 300
-      return env.response.headers.delete("Transfer-Encoding")
-    end
-
-    return proxy_file(response, env)
+    return Invidious::Helpers.proxy_file(response, env)
   end
 end

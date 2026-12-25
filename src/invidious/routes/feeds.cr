@@ -32,36 +32,80 @@ module Invidious::Routes::Feeds
   end
 
   def self.popular(env)
-    locale = env.get("preferences").as(Preferences).locale
+    preferences = env.get("preferences").as(Preferences)
+    locale = preferences.locale
 
     if CONFIG.popular_enabled
+      blocked_rules = Invidious::ContentFilters.compile(preferences)
+      popular = Invidious::ContentFilters.filter(popular_videos, blocked_rules)
       templated "feeds/popular"
     else
-      message = translate(locale, "The Popular feed has been disabled by the administrator.")
+      message = I18n.translate(locale, "The Popular feed has been disabled by the administrator.")
       templated "message"
     end
   end
 
   def self.trending(env)
-    locale = env.get("preferences").as(Preferences).locale
+    preferences = env.get("preferences").as(Preferences)
+    locale = preferences.locale
 
     trending_type = env.params.query["type"]?
     trending_type ||= "Default"
 
     region = env.params.query["region"]?
-    region ||= env.get("preferences").as(Preferences).region
+    region ||= preferences.region
 
     begin
-      trending, plid = fetch_trending(trending_type, region, locale)
+      trending, plid = Invidious::Feeds::Trending.fetch(trending_type, region, locale)
+      blocked_rules = Invidious::ContentFilters.compile(preferences)
+      trending = Invidious::ContentFilters.filter(trending, blocked_rules)
     rescue ex
-      return error_template(500, ex)
+      return Errors.error_template(500, ex)
     end
 
     templated "feeds/trending"
   end
 
-  def self.subscriptions(env)
+  def self.for_you(env)
     locale = env.get("preferences").as(Preferences).locale
+
+    user = env.get? "user"
+    referer = get_referer(env)
+
+    if !user
+      return env.redirect referer
+    end
+
+    user = user.as(User)
+    env.set "show_watched", true
+
+    max_results = env.params.query["max_results"]?.try &.to_i?.try &.clamp(0, MAX_ITEMS_PER_PAGE)
+    max_results ||= user.preferences.max_results
+    max_results ||= CONFIG.default_user_preferences.max_results
+
+    page = env.params.query["page"]?.try &.to_i?
+    page ||= 1
+
+    expose_debug = env.params.query["debug"]? == "1"
+    force_refresh = env.params.query["refresh"]? == "1"
+    feed_mode = env.params.query["mode"]? || "balanced"
+    feed_mode = "balanced" unless {"familiar", "balanced", "explore"}.includes?(feed_mode)
+
+    videos, total_count, generation = Invidious::User::Users.get_for_you_feed(user, max_results, page, expose_debug, force_refresh, feed_mode, env.params.query["generation"]?)
+
+    base_url = "/feed/for_you"
+    base_query = URI::Params.new
+    base_query["generation"] = generation
+    base_query["max_results"] = max_results.to_s
+    base_query["mode"] = feed_mode unless feed_mode == "balanced"
+    base_url += "?#{base_query}" unless base_query.empty?
+
+    templated "feeds/for_you"
+  end
+
+  def self.subscriptions(env)
+    preferences = env.get("preferences").as(Preferences)
+    locale = preferences.locale
 
     user = env.get? "user"
     sid = env.get? "sid"
@@ -89,17 +133,22 @@ module Invidious::Routes::Feeds
 
     page = env.params.query["page"]?.try &.to_i?
     page ||= 1
-    raw_tab = env.params.query["tab"]?.try &.as(String)
 
-    hide_shorts_pref = user.preferences.hide_shorts || user.preferences.shorts_only_feed
-    request_short_tab = raw_tab && raw_tab.downcase == "shorts"
-    shorts_tab_active = hide_shorts_pref && (request_short_tab || user.preferences.shorts_only_feed)
-    videos, notifications, shorts, shorts_available, total_fetched = get_subscription_feed(user, max_results, page, shorts_tab_active)
+    group_name = env.params.query["group"]?.try &.strip
+    group_members = nil
+    if group_name && !group_name.empty?
+      group_members = Invidious::Database::SubscriptionGroups.members(user.email, group_name)
+    else
+      group_name = nil
+    end
 
-    # Show the Shorts tab only if user hides shorts AND there are shorts available or the user forces shorts-only mode
-    show_shorts_tab = hide_shorts_pref && (shorts_available || user.preferences.shorts_only_feed)
-    # Honor tab=shorts when requested or forced even if it's currently empty (to show the empty state message)
-    active_tab = (shorts_tab_active && (shorts_available || user.preferences.shorts_only_feed)) ? "shorts" : "all"
+    if group_members
+      # Narrow to channels in the selected group that the user is actually subscribed to.
+      active_ucids = group_members.not_nil!.select { |ucid| user.subscriptions.includes?(ucid) }
+      videos, notifications, page_size = Invidious::User::Users.get_grouped_subscription_feed(user, active_ucids, max_results, page)
+    else
+      videos, notifications, page_size = Invidious::User::Users.get_subscription_feed(user, max_results, page)
+    end
 
     if CONFIG.enable_user_notifications
       # "updated" here is used for delivering new notifications, so if
@@ -112,28 +161,53 @@ module Invidious::Routes::Feeds
     env.set "user", user
 
     # Used for pagination links
-    nav_params = [] of String
-    nav_params << "max_results=#{max_results}" if env.params.query.has_key?("max_results")
-    nav_params << "page=#{page}" if env.params.query.has_key?("page") && page > 1
-
-    base_query = nav_params.join("&")
-    all_tab_url = "/feed/subscriptions"
-    all_tab_url += "?#{base_query}" unless base_query.empty?
-
-    shorts_query = nav_params.dup
-    shorts_query << "tab=shorts"
-    shorts_tab_url = "/feed/subscriptions"
-    shorts_tab_url += "?#{shorts_query.join("&")}" unless shorts_query.empty?
-
     base_url = "/feed/subscriptions"
-    base_url_params = [] of String
-    base_url_params << "max_results=#{max_results}" if env.params.query.has_key?("max_results")
-    base_url_params << "tab=shorts" if active_tab == "shorts"
-    # Don't include page parameter here - pagination component will add it
-    base_url += "?#{base_url_params.join("&")}" unless base_url_params.empty?
+    query_parts = [] of String
+    query_parts << "max_results=#{max_results}" if env.params.query.has_key?("max_results")
+    query_parts << "group=#{URI.encode_www_form(group_name.not_nil!)}" if group_name
+    base_url += "?" + query_parts.join("&") unless query_parts.empty?
 
-    env.set "total_fetched", total_fetched
+    groups_for_user = Invidious::Database::SubscriptionGroups.names(user.email)
+
     templated "feeds/subscriptions"
+  end
+
+  def self.live(env)
+    locale = env.get("preferences").as(Preferences).locale
+
+    user = env.get? "user"
+    referer = get_referer(env)
+
+    if !user
+      return env.redirect referer
+    end
+
+    user = user.as(User)
+    env.set "show_watched", true
+
+    videos = Invidious::User::Users.get_live_subscription_feed(user)
+    templated "feeds/live"
+  end
+
+  def self.trending_subs(env)
+    locale = env.get("preferences").as(Preferences).locale
+
+    user = env.get? "user"
+    referer = get_referer(env)
+
+    if !user
+      return env.redirect referer
+    end
+
+    user = user.as(User)
+    env.set "show_watched", true
+
+    max_results = env.params.query["max_results"]?.try &.to_i?.try &.clamp(0, MAX_ITEMS_PER_PAGE)
+    max_results ||= user.preferences.max_results
+    max_results ||= CONFIG.default_user_preferences.max_results
+
+    videos = Invidious::User::Users.get_trending_subscription_feed(user, max_results)
+    templated "feeds/trending_subs"
   end
 
   def self.history(env)
@@ -176,7 +250,7 @@ module Invidious::Routes::Feeds
     if env.params.url["ucid"].matches?(/^[\w-]+$/)
       ucid = env.params.url["ucid"]
     else
-      return error_atom(400, InfoException.new("Invalid channel ucid provided."))
+      return Errors.error_atom(400, InfoException.new("Invalid channel ucid provided."))
     end
 
     params = HTTP::Params.parse(env.params.query["params"]? || "")
@@ -188,7 +262,7 @@ module Invidious::Routes::Feeds
     }
 
     response = YT_POOL.client &.get("/feeds/videos.xml?channel_id=#{ucid}")
-    return error_atom(404, NotFoundException.new("Channel does not exist.")) if response.status_code == 404
+    return Errors.error_atom(404, NotFoundException.new("Channel does not exist.")) if response.status_code == 404
     rss = XML.parse(response.body)
 
     videos = rss.xpath_nodes("//default:feed/default:entry", namespaces).map do |entry|
@@ -276,7 +350,7 @@ module Invidious::Routes::Feeds
 
     params = HTTP::Params.parse(env.params.query["params"]? || "")
 
-    videos, notifications, _shorts, _shorts_available, _total_fetched = get_subscription_feed(user, max_results, page, false)
+    videos, notifications, _page_size = Invidious::User::Users.get_subscription_feed(user, max_results, page)
 
     XML.build(indent: "  ", encoding: "UTF-8") do |xml|
       xml.element("feed", "xmlns:yt": "http://www.youtube.com/xml/schemas/2015",
@@ -285,7 +359,7 @@ module Invidious::Routes::Feeds
         xml.element("link", "type": "text/html", rel: "alternate", href: "#{HOST_URL}/feed/subscriptions")
         xml.element("link", "type": "application/atom+xml", rel: "self",
           href: "#{HOST_URL}#{env.request.resource}")
-        xml.element("title") { xml.text translate(locale, "Invidious Private Feed for `x`", user.email) }
+        xml.element("title") { xml.text I18n.translate(locale, "Invidious Private Feed for `x`", user.email) }
 
         (notifications + videos).each do |video|
           video.to_xml(locale, params, xml)
@@ -307,7 +381,12 @@ module Invidious::Routes::Feeds
 
     if plid.starts_with? "IV"
       if playlist = Invidious::Database::Playlists.select(id: plid)
-        videos = get_playlist_videos(playlist, offset: 0)
+        videos = Invidious::Playlists::Playlists.get_playlist_videos(playlist, offset: 0)
+
+        user = env.get?("user").try &.as(User)
+        if playlist.privacy.private? && playlist.author != user.try &.email
+          return Errors.error_atom(404, "Playlist does not exist.")
+        end
 
         return XML.build(indent: "  ", encoding: "UTF-8") do |xml|
           xml.element("feed", "xmlns:yt": "http://www.youtube.com/xml/schemas/2015",
@@ -338,7 +417,7 @@ module Invidious::Routes::Feeds
     end
 
     response = YT_POOL.client &.get("/feeds/videos.xml?playlist_id=#{plid}")
-    return error_atom(404, NotFoundException.new("Playlist does not exist.")) if response.status_code == 404
+    return Errors.error_atom(404, NotFoundException.new("Playlist does not exist.")) if response.status_code == 404
 
     document = XML.parse(response.body)
     document.xpath_nodes(%q(//*[@href]|//*[@url])).each do |node|
@@ -346,9 +425,8 @@ module Invidious::Routes::Feeds
         case attribute.name
         when "url", "href"
           request_target = URI.parse(node[attribute.name]).request_target
-          query_string_opt = request_target.starts_with?("/watch?v=") ? "&#{params}" : ""
+          query_string_opt = request_target.starts_with?("/watch?v=") ? ("&#{params}" if !params.empty?) : ""
           node[attribute.name] = "#{HOST_URL}#{request_target}#{query_string_opt}"
-        else nil # Skip
         end
       end
     end
@@ -466,8 +544,8 @@ module Invidious::Routes::Feeds
           views:              video.views,
         })
 
-        was_insert = Invidious::Database::ChannelVideos.insert(video, with_premiere_timestamp: true)
-        if was_insert
+        upsert_result = Invidious::Database::ChannelVideos.insert(video, with_premiere_timestamp: true)
+        if upsert_result.inserted?
           NOTIFICATION_CHANNEL.send(VideoNotification.from_video(video))
         end
       end

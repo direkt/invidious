@@ -30,28 +30,24 @@ struct Invidious::User
       return subscriptions
     end
 
-    def parse_playlist_export_csv(user : User, raw_input : String)
+    # Parse a CSV Google Takeout - Youtube Playlist file
+    def parse_playlist_export_csv(user : User, playlist_name : String, raw_input : String)
       # Split the input into head and body content
-      raw_head, raw_body = raw_input.strip('\n').split("\n\n", limit: 2, remove_empty: true)
+      raw_head, raw_body = raw_input.split("\n", limit: 2, remove_empty: true)
 
       # Create the playlist from the head content
       csv_head = CSV.new(raw_head.strip('\n'), headers: true)
       csv_head.next
-      title = csv_head[4]
-      description = csv_head[5]
-      visibility = csv_head[6]
+      title = playlist_name
 
-      if visibility.compare("Public", case_insensitive: true) == 0
-        privacy = PlaylistPrivacy::Public
-      else
-        privacy = PlaylistPrivacy::Private
-      end
+      description = "This is the default description of an imported playlist. Feel Free to change it as you see fit."
+      privacy = PlaylistPrivacy::Private
 
-      playlist = create_playlist(title, privacy, user)
+      playlist = Invidious::Playlists::Playlists.create_playlist(title, privacy, user)
       Invidious::Database::Playlists.update_description(playlist.id, description)
 
       # Add each video to the playlist from the body content
-      csv_body = CSV.new(raw_body.strip('\n'), headers: true)
+      csv_body = CSV.new(raw_body.strip('\n'), headers: false)
       csv_body.each do |row|
         video_id = row[0]
         if playlist
@@ -60,7 +56,7 @@ struct Invidious::User
 
           begin
             video = get_video(video_id)
-          rescue ex
+          rescue
             next
           end
 
@@ -101,9 +97,66 @@ struct Invidious::User
       end
 
       if data["watch_history"]?
-        user.watched += data["watch_history"].as_a.map(&.as_s)
+        user.watched += data["watch_history"].as_a.map do |video_id|
+          video_id = video_id.as_s
+          # Sanity check for the imported video IDs
+          raise InvalidVideoID.new(video_id) unless validate_video_id(video_id)
+          video_id
+        end
         user.watched.reverse!.uniq!.reverse!
         Invidious::Database::Users.update_watch_history(user)
+      end
+
+      if recommendation_history = data["recommendation_history"]?.try &.as_a?
+        seeds = recommendation_history.compact_map do |item|
+          video_id = item["videoId"]?.try &.as_s?
+          title = item["title"]?.try &.as_s? || ""
+          watched_at = item["watchedAt"]?.try do |value|
+            begin
+              value.as_i64
+            rescue
+              nil
+            end
+          end || Time.utc.to_unix
+          locale = item["locale"]?.try &.as_s?
+          region = item["region"]?.try &.as_s?
+
+          next if video_id.nil?
+
+          Invidious::Recommendations::Seed.new(
+            video_id: video_id,
+            video_title: title,
+            watched_at_unix: watched_at,
+            watched_seconds: item["watchedSeconds"]?.try(&.as_i?) || 0,
+            completion: item["completion"]?.try { |v| v.as_f? || v.as_i?.try(&.to_f) } || 0.0,
+            locale: locale,
+            region: region,
+          )
+        end
+
+        Invidious::Database::RecommendationSeeds.replace(user.email, seeds)
+      end
+
+      if recommendation_feedback = data["recommendation_feedback"]?.try &.as_a?
+        feedback = recommendation_feedback.compact_map do |item|
+          action = item["action"]?.try &.as_s?
+          target_type = item["targetType"]?.try &.as_s?
+          target_id = item["targetId"]?.try &.as_s?
+
+          next if action.nil? || target_type.nil? || target_id.nil?
+
+          Invidious::Recommendations::Feedback.new(
+            action: action,
+            target_type: target_type,
+            target_id: target_id,
+          )
+        end
+
+        Invidious::Database::RecommendationFeedback.replace(user.email, feedback)
+      end
+
+      if data["recommendation_history"]? || data["recommendation_feedback"]?
+        Invidious::Database::RecommendationCaches.delete(user.email)
       end
 
       if data["preferences"]?
@@ -121,7 +174,7 @@ struct Invidious::User
           next if !description
           next if !privacy
 
-          playlist = create_playlist(title, privacy, user)
+          playlist = Invidious::Playlists::Playlists.create_playlist(title, privacy, user)
           Invidious::Database::Playlists.update_description(playlist.id, description)
 
           item["videos"]?.try &.as_a?.try &.each_with_index do |video_id, idx|
@@ -134,7 +187,7 @@ struct Invidious::User
 
             begin
               video = get_video(video_id, false)
-            rescue ex
+            rescue
               next
             end
 
@@ -204,10 +257,12 @@ struct Invidious::User
     end
 
     def from_youtube_pl(user : User, body : String, filename : String, type : String) : Bool
-      extension = filename.split(".").last
+      filename_array = filename.split(".")
+      playlist_name = filename_array.first
+      extension = filename_array.last
 
       if extension == "csv" || type == "text/csv"
-        playlist = parse_playlist_export_csv(user, body)
+        playlist = parse_playlist_export_csv(user, playlist_name, body)
         if playlist
           return true
         else

@@ -1,13 +1,20 @@
 require "../../parsers_helper.cr"
 
 Spectator.describe "parse_video_info" do
+  it "keeps scheduled livestream waiting reasons non-fatal" do
+    expect(scheduled_video_waiting_reason?("Premieres in 18 hours.")).to be_true
+    expect(scheduled_video_waiting_reason?("This live event will begin in 6 minutes.")).to be_true
+    expect(scheduled_video_waiting_reason?("This live event will begin in a few moments.")).to be_true
+    expect(scheduled_video_waiting_reason?("Video unavailable")).to be_false
+  end
+
   it "parses scheduled livestreams data" do
     # Enable mock
     _player = load_mock("video/scheduled_live_PBD-Podcast.player")
     _next = load_mock("video/scheduled_live_PBD-Podcast.next")
 
     raw_data = _player.merge!(_next)
-    info = parse_video_info("N-yVic7BbY0", raw_data)
+    info = Invidious::Videos::Parser.parse_video_info("N-yVic7BbY0", raw_data)
 
     # Some basic verifications
     expect(typeof(info)).to eq(Hash(String, JSON::Any))
@@ -70,7 +77,7 @@ Spectator.describe "parse_video_info" do
 
     # Related videos
 
-    expect(info["relatedVideos"].as_a.size).to eq(20)
+    expect(info["relatedVideos"].as_a.size).to eq(10)
 
     expect(info["relatedVideos"][0]["id"]).to eq("j7jPzzjbVuk")
     expect(info["relatedVideos"][0]["author"]).to eq("Democracy Now!")

@@ -1,4 +1,12 @@
 module Invidious::Routes::VideoPlayback
+  private HTTP_CHUNK_SIZE = 10485760 # ~10MB
+
+  # Cache for n-parameter transforms (n_value -> transformed_n)
+  # Avoids redundant companion calls for the same n value across segment requests
+  @@n_transform_cache = {} of String => {String, Time}
+  private N_TRANSFORM_CACHE_TTL = 5.minutes
+  private N_TRANSFORM_CACHE_MAX = 200
+
   # /videoplayback
   def self.get_video_playback(env)
     locale = env.get("preferences").as(Preferences).locale
@@ -13,6 +21,8 @@ module Invidious::Routes::VideoPlayback
       query_params.delete("region")
     end
 
+    query_params.delete("local") if query_params["local"]?
+
     if query_params["host"]? && !query_params["host"].empty?
       host = query_params["host"]
       query_params.delete("host")
@@ -21,8 +31,57 @@ module Invidious::Routes::VideoPlayback
     end
 
     # Sanity check, to avoid being used as an open proxy
-    if !host.matches?(/[\w-]+\.(?:googlevideo|c\.youtube)\.com/)
-      return error_template(400, "Invalid \"host\" parameter.")
+    unless Invidious::HttpServer::Utils.valid_video_playback_host?(host)
+      return Errors.error_template(400, "Invalid \"host\" parameter.")
+    end
+
+    # Transform 'n' parameter via companion to avoid YouTube 403
+    if CONFIG.invidious_companion.present? && query_params["n"]?
+      n_value = query_params["n"]
+
+      # Check cache first
+      if cached = @@n_transform_cache[n_value]?
+        transformed, cached_at = cached
+        if Time.utc - cached_at < N_TRANSFORM_CACHE_TTL
+          query_params["n"] = transformed
+        else
+          @@n_transform_cache.delete(n_value)
+        end
+      end
+
+      # Only call companion if not served from cache
+      if query_params["n"] == n_value
+        begin
+          companion_headers = HTTP::Headers{
+            "Content-Type"  => "application/json; charset=UTF-8",
+            "Authorization" => "Bearer #{CONFIG.invidious_companion_key}",
+          }
+
+          COMPANION_POOL.client do |wrapper|
+            base_path = wrapper.companion.private_url.path
+            wrapper.client.post(
+              "#{base_path}/youtubei/v1/n_transform",
+              companion_headers,
+              body: {n: n_value}.to_json
+            ) do |resp|
+              if resp.status_code == 200
+                result = JSON.parse(resp.body_io)
+                if transformed = result["n"]?.try &.as_s
+                  query_params["n"] = transformed
+                  # Evict oldest entries if cache is full
+                  if @@n_transform_cache.size >= N_TRANSFORM_CACHE_MAX
+                    oldest_key = @@n_transform_cache.each.min_by { |_, v| v[1] }.first
+                    @@n_transform_cache.delete(oldest_key)
+                  end
+                  @@n_transform_cache[n_value] = {transformed, Time.utc}
+                end
+              end
+            end
+          end
+        rescue ex
+          LOGGER.debug("N parameter transform failed: #{ex.message}")
+        end
+      end
     end
 
     host = "https://#{host}"
@@ -43,7 +102,16 @@ module Invidious::Routes::VideoPlayback
       headers["Range"] = "bytes=#{range_for_head}"
     end
 
-    client = make_client(URI.parse(host), region, force_resolve: true)
+    if request_target = env.params.query["path"]?
+      url = request_target
+
+      if transformed_n = query_params["n"]?
+        url = url.sub(/\/n\/[^\/]+/, "/n/#{transformed_n}")
+      end
+    end
+
+    is_live_segment = Helpers.livestream_segment_request?(url, query_params)
+    client = make_client(URI.parse(host), region, force_resolve: true, force_youtube_headers: is_live_segment)
     response = HTTP::Client::Response.new(500)
     error = ""
     5.times do
@@ -52,16 +120,25 @@ module Invidious::Routes::VideoPlayback
 
         if response.headers["Location"]?
           location = URI.parse(response.headers["Location"])
+          unless location.scheme == "https" &&
+                 location.host.try { |redirect_host| Invidious::HttpServer::Utils.valid_video_playback_host?(redirect_host) } &&
+                 location.user.nil? && location.password.nil? &&
+                 (location.port.nil? || location.port == 443)
+            return Errors.error_template(400, "Invalid playback redirect.")
+          end
           env.response.headers["Access-Control-Allow-Origin"] = "*"
 
           new_host = "#{location.scheme}://#{location.host}"
-          if new_host != host
+          url = Invidious::HttpServer::Utils.redirect_request_target(location)
+          redirected_is_live_segment = Helpers.livestream_segment_request?(url, query_params, is_live_segment)
+
+          if new_host != host || redirected_is_live_segment != is_live_segment
             host = new_host
             client.close
-            client = make_client(URI.parse(new_host), region, force_resolve: true)
+            client = make_client(URI.parse(host), region, force_resolve: true, force_youtube_headers: redirected_is_live_segment)
           end
 
-          url = "#{location.request_target}&host=#{location.host}#{region ? "&region=#{region}" : ""}"
+          is_live_segment = redirected_is_live_segment
         else
           break
         end
@@ -71,8 +148,13 @@ module Invidious::Routes::VideoPlayback
         end
         fvip = "3"
 
-        host = "https://r#{fvip}---#{mn}.googlevideo.com"
-        client = make_client(URI.parse(host), region, force_resolve: true)
+        fallback_host = "r#{fvip}---#{mn}.googlevideo.com"
+        unless Invidious::HttpServer::Utils.valid_video_playback_host?(fallback_host)
+          return Errors.error_template(400, "Invalid \"host\" parameter.")
+        end
+        host = "https://#{fallback_host}"
+        client.close
+        client = make_client(URI.parse(host), region, force_resolve: true, force_youtube_headers: is_live_segment)
       rescue ex
         error = ex.message
       end
@@ -81,44 +163,75 @@ module Invidious::Routes::VideoPlayback
     # Remove the Range header added previously.
     headers.delete("Range") if range_header.nil?
 
-    playback_statistics = get_playback_statistic()
+    playback_statistics = Invidious::Helpers.get_playback_statistic
     playback_statistics["totalRequests"] += 1
 
-    if response.status_code >= 400
+    # Don't halt on HEAD failure for live stream segments.
+    # YouTube often returns 403 for HEAD requests on live segments
+    # while the actual GET request succeeds.
+    if response.status_code >= 400 && !(is_live_segment && response.status_code == 403)
       env.response.content_type = "text/plain"
       haltf env, response.status_code
-    else
+    elsif response.status_code < 400
       playback_statistics["successfulRequests"] += 1
     end
 
-    if url.includes? "&file=seg.ts"
+    if is_live_segment
       if CONFIG.disabled?("livestreams")
-        return error_template(403, "Administrator has disabled this endpoint.")
+        return Errors.error_template(403, "Administrator has disabled this endpoint.")
       end
 
       begin
-        client.get(url, headers) do |resp|
-          resp.headers.each do |key, value|
-            if !RESPONSE_HEADERS_BLACKLIST.includes?(key.downcase)
-              env.response.headers[key] = value
+        response_bytes = 0_i64
+        max_segment_attempts = 6
+        response_status = 200
+        segment_data = IO::Memory.new
+
+        max_segment_attempts.times do |attempt|
+          response_bytes = 0_i64
+          segment_data = IO::Memory.new
+
+          client.get(url, headers) do |resp|
+            response_status = resp.status_code
+
+            resp.headers.each do |key, value|
+              if !RESPONSE_HEADERS_BLACKLIST.includes?(key.downcase)
+                env.response.headers[key] = value
+              end
             end
+
+            env.response.headers["Access-Control-Allow-Origin"] = "*"
+
+            if location = resp.headers["Location"]?
+              url = Invidious::HttpServer::Utils.proxy_video_url(location, region: region)
+              return env.redirect url
+            end
+
+            if resp.status_code >= 400
+              break
+            end
+
+            response_bytes = Helpers.proxy_file(resp, segment_data)
           end
 
-          env.response.headers["Access-Control-Allow-Origin"] = "*"
+          break if response_bytes > 0 || response_status >= 400 || attempt == max_segment_attempts - 1
 
-          if location = resp.headers["Location"]?
-            url = Invidious::HttpServer::Utils.proxy_video_url(location, region: region)
-            return env.redirect url
-          end
-
-          IO.copy(resp.body_io, env.response)
+          sleep 250.milliseconds
         end
-      rescue ex
+
+        if response_bytes > 0
+          env.response.status_code = response_status
+          segment_data.seek(0)
+          IO.copy(segment_data, env.response)
+        else
+          env.response.status_code = response_status
+        end
+      rescue
       end
     else
       if query_params["title"]? && CONFIG.disabled?("downloads") ||
          CONFIG.disabled?("dash")
-        return error_template(403, "Administrator has disabled this endpoint.")
+        return Errors.error_template(403, "Administrator has disabled this endpoint.")
       end
 
       content_length = nil
@@ -193,7 +306,7 @@ module Invidious::Routes::VideoPlayback
               end
             end
 
-            proxy_file(resp, env)
+            Invidious::Helpers.proxy_file(resp, env)
           end
         rescue ex
           if ex.message != "Error reading socket: Connection reset by peer"
@@ -214,7 +327,8 @@ module Invidious::Routes::VideoPlayback
 
   # /videoplayback/*
   def self.get_video_playback_greedy(env)
-    path = env.request.path
+    request_path = env.request.path
+    path = request_path
 
     path = path.lchop("/videoplayback/")
     path = path.rchop("/")
@@ -236,6 +350,18 @@ module Invidious::Routes::VideoPlayback
       else
         raw_params[key] = [value]
       end
+    end
+
+    env.params.query.each do |key, value|
+      if raw_params[key]?
+        raw_params[key] << value
+      else
+        raw_params[key] = [value]
+      end
+    end
+
+    if request_path.includes?("/file/seg.ts")
+      raw_params["path"] = [request_path]
     end
 
     query_params = HTTP::Params.new(raw_params)
@@ -266,12 +392,12 @@ module Invidious::Routes::VideoPlayback
     itag = env.params.query["itag"]?.try &.to_i?
 
     # Sanity checks
-    if id.nil? || id.size != 11 || !id.matches?(/^[\w-]+$/)
-      return error_template(400, "Invalid video ID")
+    unless id && validate_video_id(id)
+      return Errors.error_template(400, InvalidVideoID.new(id))
     end
 
     if !itag.nil? && (itag <= 0 || itag >= 1000)
-      return error_template(400, "Invalid itag")
+      return Errors.error_template(400, "Invalid itag")
     end
 
     region = env.params.query["region"]?
@@ -280,15 +406,15 @@ module Invidious::Routes::VideoPlayback
     title = env.params.query["title"]?
 
     if title && CONFIG.disabled?("downloads")
-      return error_template(403, "Administrator has disabled this endpoint.")
+      return Errors.error_template(403, "Administrator has disabled this endpoint.")
     end
 
     begin
       video = get_video(id, region: region)
     rescue ex : NotFoundException
-      return error_template(404, ex)
+      return Errors.error_template(404, ex)
     rescue ex
-      return error_template(500, ex)
+      return Errors.error_template(500, ex)
     end
 
     if itag.nil?

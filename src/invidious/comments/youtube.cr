@@ -128,11 +128,13 @@ module Invidious::Comments
         json.field "comments" do
           json.array do
             contents.as_a.each do |node|
-              json.object do
-                if node["commentThreadRenderer"]?
-                  node = node["commentThreadRenderer"]
-                end
+              node = node["commentThreadRenderer"]? || node
 
+              # YouTube intersperses comments with UI items such as
+              # commentFilterContextViewModel. They are not comments.
+              next unless node["commentViewModel"]? || node["commentRenderer"]? || node.dig?("comment", "commentRenderer")
+
+              json.object do
                 if node["replies"]?
                   node_replies = node["replies"]["commentRepliesRenderer"]
                 end
@@ -157,11 +159,19 @@ module Invidious::Comments
                     json.field "verified", comment_author["isVerified"].as_bool
                     json.field "authorThumbnails" do
                       json.array do
-                        comment_mutation.dig?("payload", "commentEntityPayload", "avatar", "image", "sources").try &.as_a.each do |thumbnail|
+                        if thumbnails = comment_mutation.dig?("payload", "commentEntityPayload", "avatar", "image", "sources").try &.as_a
+                          thumbnails.each do |thumbnail|
+                            json.object do
+                              json.field "url", thumbnail["url"]
+                              json.field "width", thumbnail["width"]
+                              json.field "height", thumbnail["height"]
+                            end
+                          end
+                        elsif thumbnail_url = comment_author["avatarThumbnailUrl"]?
                           json.object do
-                            json.field "url", thumbnail["url"]
-                            json.field "width", thumbnail["width"]
-                            json.field "height", thumbnail["height"]
+                            json.field "url", thumbnail_url
+                            json.field "width", 88
+                            json.field "height", 88
                           end
                         end
                       end
@@ -254,7 +264,7 @@ module Invidious::Comments
                 end
 
                 content_html = html_content || ""
-                json.field "content", html_to_content(content_html)
+                json.field "content", Invidious::Helpers.html_to_content(content_html)
                 json.field "contentHtml", content_html
 
                 if published_text != nil
@@ -268,7 +278,7 @@ module Invidious::Comments
                   end
 
                   json.field "published", published.to_unix
-                  json.field "publishedText", translate(locale, "`x` ago", recode_date(published, locale))
+                  json.field "publishedText", I18n.translate(locale, "`x` ago", recode_date(published, locale))
                 end
 
                 if node_replies && !response["commentRepliesContinuation"]?
@@ -315,6 +325,10 @@ module Invidious::Comments
             json.field "commentCount", response["commentCount"]
           else
             json.field "commentCount", 0
+          end
+
+          if response["continuation"]?
+            json.field "continuation", response["continuation"]
           end
         end
       end

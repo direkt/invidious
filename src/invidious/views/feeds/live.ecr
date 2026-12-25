@@ -1,0 +1,32 @@
+<% content_for "header" do %>
+<title><%= I18n.translate(locale, "Live now") %> - Invidious</title>
+<% end %>
+
+<%= rendered "components/feed_menu" %>
+
+<div class="h-box">
+    <h3><%= I18n.translate(locale, "Live now") %></h3>
+</div>
+
+<% if videos.empty? %>
+    <div class="h-box">
+        <p><%= I18n.translate(locale, "No channels you are subscribed to are currently streaming.") %></p>
+    </div>
+<% else %>
+    <script id="watched_data" type="application/json">
+    <%=
+    {
+        "csrf_token" => URI.encode_www_form(env.get?("csrf_token").try &.as(String) || "")
+    }.to_pretty_json
+    %>
+    </script>
+    <script src="/js/watched_widget.js"></script>
+
+    <div class="pure-g">
+    <% videos.each do |item| %>
+        <%= rendered "components/item" %>
+    <% end %>
+    </div>
+
+    <script src="/js/watched_indicator.js"></script>
+<% end %>

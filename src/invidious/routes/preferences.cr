@@ -2,11 +2,10 @@
 
 module Invidious::Routes::PreferencesRoute
   def self.show(env)
-    locale = env.get("preferences").as(Preferences).locale
+    preferences = env.get("preferences").as(Preferences)
+    locale = preferences.locale
 
     referer = get_referer(env)
-
-    preferences = env.get("preferences").as(Preferences)
 
     templated "user/preferences"
   end
@@ -26,6 +25,20 @@ module Invidious::Routes::PreferencesRoute
     annotations_subscribed = env.params.body["annotations_subscribed"]?.try &.as(String)
     annotations_subscribed ||= "off"
     annotations_subscribed = annotations_subscribed == "on"
+
+    sponsor_block = env.params.body["sponsor_block"]?.try &.as(String)
+    sponsor_block ||= "off"
+    sponsor_block = sponsor_block == "on"
+
+    sponsor_block_auto_skip = env.params.body["sponsor_block_auto_skip"]?.try &.as(String)
+    sponsor_block_auto_skip ||= "off"
+    sponsor_block_auto_skip = sponsor_block_auto_skip == "on"
+
+    sponsor_block_categories = [] of String
+    {"sponsor", "intro", "outro", "interaction", "selfpromo", "music_offtopic", "preview", "filler", "exclusive_access", "poi_highlight"}.each do |category|
+      checked = env.params.body["sponsor_block_categories[#{category}]"]?.try &.as(String)
+      sponsor_block_categories << category if checked == "on"
+    end
 
     preload = env.params.body["preload"]?.try &.as(String)
     preload ||= "off"
@@ -51,9 +64,16 @@ module Invidious::Routes::PreferencesRoute
     local ||= "off"
     local = local == "on"
 
+    blocked_channels = Preferences::StringToList.from_text(env.params.body["blocked_channels"]?.try &.as(String))
+    blocked_phrases = Preferences::StringToList.from_text(env.params.body["blocked_phrases"]?.try &.as(String))
+
     watch_history = env.params.body["watch_history"]?.try &.as(String)
     watch_history ||= "off"
     watch_history = watch_history == "on"
+
+    use_watch_history_for_recommendations = env.params.body["use_watch_history_for_recommendations"]?.try &.as(String)
+    use_watch_history_for_recommendations ||= "off"
+    use_watch_history_for_recommendations = use_watch_history_for_recommendations == "on"
 
     speed = env.params.body["speed"]?.try &.as(String).to_f32?
     speed ||= CONFIG.default_user_preferences.speed
@@ -103,7 +123,7 @@ module Invidious::Routes::PreferencesRoute
     default_home = env.params.body["default_home"]?.try &.as(String) || CONFIG.default_user_preferences.default_home
 
     feed_menu = [] of String
-    4.times do |index|
+    5.times do |index|
       option = env.params.body["feed_menu[#{index}]"]?.try &.as(String) || ""
       if !option.empty?
         feed_menu << option
@@ -144,79 +164,72 @@ module Invidious::Routes::PreferencesRoute
     notifications_only ||= "off"
     notifications_only = notifications_only == "on"
 
-    hide_shorts = env.params.body["hide_shorts"]?.try &.as(String)
-    hide_shorts ||= "off"
-    hide_shorts = hide_shorts == "on"
-
-    shorts_only_feed = env.params.body["shorts_only_feed"]?.try &.as(String)
-    shorts_only_feed ||= "off"
-    shorts_only_feed = shorts_only_feed == "on"
-
-    # When shorts_only_feed is enabled, hide_shorts must also be enabled
-    # This ensures shorts are separated into their own tab
-    if shorts_only_feed
-      hide_shorts = true
-    end
-
-    shorts_max_length = env.params.body["shorts_max_length"]?.try &.as(String).to_i?
-    shorts_max_length ||= CONFIG.default_user_preferences.shorts_max_length
-    shorts_max_length = shorts_max_length.clamp(1, 300)
+    shorts_threshold = env.params.body["shorts_threshold"]?.try &.as(String).to_i?
+    shorts_threshold ||= CONFIG.default_user_preferences.shorts_threshold
 
     default_playlist = env.params.body["default_playlist"]?.try &.as(String)
 
+    search_privacy = env.params.body["search_privacy"]?.try &.as(String)
+    search_privacy ||= "off"
+    search_privacy = search_privacy == "on"
+
     # Convert to JSON and back again to take advantage of converters used for compatibility
     preferences = Preferences.from_json({
-      annotations:                 annotations,
-      annotations_subscribed:      annotations_subscribed,
-      preload:                     preload,
-      autoplay:                    autoplay,
-      captions:                    captions,
-      comments:                    comments,
-      continue:                    continue,
-      continue_autoplay:           continue_autoplay,
-      dark_mode:                   dark_mode,
-      latest_only:                 latest_only,
-      listen:                      listen,
-      local:                       local,
-      watch_history:               watch_history,
-      locale:                      locale,
-      max_results:                 max_results,
-      notifications_only:          notifications_only,
-      player_style:                player_style,
-      quality:                     quality,
-      quality_dash:                quality_dash,
-      default_home:                default_home,
-      feed_menu:                   feed_menu,
-      automatic_instance_redirect: automatic_instance_redirect,
-      region:                      region,
-      related_videos:              related_videos,
-      sort:                        sort,
-      speed:                       speed,
-      thin_mode:                   thin_mode,
-      unseen_only:                 unseen_only,
-      video_loop:                  video_loop,
-      volume:                      volume,
-      extend_desc:                 extend_desc,
-      vr_mode:                     vr_mode,
-      show_nick:                   show_nick,
-      save_player_pos:             save_player_pos,
-      default_playlist:            default_playlist,
-      hide_shorts:                 hide_shorts,
-      shorts_only_feed:            shorts_only_feed,
-      shorts_max_length:           shorts_max_length,
+      annotations:                           annotations,
+      annotations_subscribed:                annotations_subscribed,
+      sponsor_block:                         sponsor_block,
+      sponsor_block_auto_skip:               sponsor_block_auto_skip,
+      sponsor_block_categories:              sponsor_block_categories,
+      preload:                               preload,
+      autoplay:                              autoplay,
+      captions:                              captions,
+      comments:                              comments,
+      continue:                              continue,
+      continue_autoplay:                     continue_autoplay,
+      dark_mode:                             dark_mode,
+      latest_only:                           latest_only,
+      listen:                                listen,
+      local:                                 local,
+      blocked_channels:                      blocked_channels,
+      blocked_phrases:                       blocked_phrases,
+      watch_history:                         watch_history,
+      use_watch_history_for_recommendations: use_watch_history_for_recommendations,
+      locale:                                locale,
+      max_results:                           max_results,
+      notifications_only:                    notifications_only,
+      player_style:                          player_style,
+      quality:                               quality,
+      quality_dash:                          quality_dash,
+      default_home:                          default_home,
+      feed_menu:                             feed_menu,
+      automatic_instance_redirect:           automatic_instance_redirect,
+      region:                                region,
+      related_videos:                        related_videos,
+      sort:                                  sort,
+      speed:                                 speed,
+      thin_mode:                             thin_mode,
+      unseen_only:                           unseen_only,
+      video_loop:                            video_loop,
+      volume:                                volume,
+      extend_desc:                           extend_desc,
+      vr_mode:                               vr_mode,
+      show_nick:                             show_nick,
+      save_player_pos:                       save_player_pos,
+      shorts_threshold:                      shorts_threshold,
+      default_playlist:                      default_playlist,
+      search_privacy:                        search_privacy,
     }.to_json)
 
     if user = env.get? "user"
       user = user.as(User)
       user.preferences = preferences
       Invidious::Database::Users.update_preferences(user)
-      Invidious::SubscriptionShortsCache.invalidate(user.email)
 
       if CONFIG.admins.includes? user.email
         CONFIG.default_user_preferences.default_home = env.params.body["admin_default_home"]?.try &.as(String) || CONFIG.default_user_preferences.default_home
 
         admin_feed_menu = [] of String
-        4.times do |index|
+        5.times do |index|
           option = env.params.body["admin_feed_menu[#{index}]"]?.try &.as(String) || ""
           if !option.empty?
             admin_feed_menu << option
@@ -249,7 +262,12 @@ module Invidious::Routes::PreferencesRoute
         File.write("config/config.yml", CONFIG.to_yaml)
       end
     else
-      env.response.cookies["PREFS"] = Invidious::User::Cookies.prefs(CONFIG.domain, preferences)
+      host = env.get("header_x-forwarded-host")
+      if alt = CONFIG.alternative_domains.index(host)
+        env.response.cookies["PREFS"] = Invidious::User::Cookies.prefs(CONFIG.alternative_domains[alt], preferences)
+      else
+        env.response.cookies["PREFS"] = Invidious::User::Cookies.prefs(CONFIG.domain, preferences)
+      end
     end
 
     env.redirect referer
@@ -284,7 +302,12 @@ module Invidious::Routes::PreferencesRoute
         preferences.dark_mode = "dark"
       end
 
-      env.response.cookies["PREFS"] = Invidious::User::Cookies.prefs(CONFIG.domain, preferences)
+      host = env.get("header_x-forwarded-host")
+      if alt = CONFIG.alternative_domains.index(host)
+        env.response.cookies["PREFS"] = Invidious::User::Cookies.prefs(CONFIG.alternative_domains[alt], preferences)
+      else
+        env.response.cookies["PREFS"] = Invidious::User::Cookies.prefs(CONFIG.domain, preferences)
+      end
     end
 
     if redirect
@@ -337,7 +360,7 @@ module Invidious::Routes::PreferencesRoute
 
           if !success
             haltf(env, status_code: 415,
-              response: error_template(415, "Invalid subscription file uploaded")
+              response: Errors.error_template(415, "Invalid subscription file uploaded")
             )
           end
         when "import_youtube_pl"
@@ -346,7 +369,7 @@ module Invidious::Routes::PreferencesRoute
 
           if !success
             haltf(env, status_code: 415,
-              response: error_template(415, "Invalid playlist file uploaded")
+              response: Errors.error_template(415, "Invalid playlist file uploaded")
             )
           end
         when "import_youtube_wh"
@@ -355,7 +378,7 @@ module Invidious::Routes::PreferencesRoute
 
           if !success
             haltf(env, status_code: 415,
-              response: error_template(415, "Invalid watch history file uploaded")
+              response: Errors.error_template(415, "Invalid watch history file uploaded")
             )
           end
         when "import_freetube"
@@ -367,10 +390,9 @@ module Invidious::Routes::PreferencesRoute
 
           if !success
             haltf(env, status_code: 415,
-              response: error_template(415, "Uploaded file is too large")
+              response: Errors.error_template(415, "Uploaded file is too large")
             )
           end
-        else nil # Ignore
         end
       end
     end

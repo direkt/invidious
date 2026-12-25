@@ -1,49 +1,24 @@
-# Build artifacts
-/invidious
-/sentry
-/bin/
-/lib/
-/.shards/
-
-# Configuration files (user-specific)
-/config/config.yml
-docker-compose.yml
-
-# Documentation (generated)
 /docs/
 /dev/
-
-# IDE files
+/lib/
+/bin/
+/.shards/
 /.vscode/
-/.idea/
-*.swp
-*.swo
-*~
+/invidious
+/sentry
+/config/config.yml
+/.env
 
-# Log files
-*.log
-/logs/
+# Bind-mounted Postgres data directory (live DB, must never be tracked)
+/postgresdata/
 
-# Backup files
-/backups/
-*.bak
-*.backup
+# Local runtime artifacts
+/.claude/scheduled_tasks.lock
 
-# OS-specific files
-.DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
-Thumbs.db
-desktop.ini
+# direnv directory used for the Nix Flake.
+.direnv
 
-# Temporary files
-*.tmp
-*.temp
-*.cache
-
-# Crystal-specific
-.crystal/
-*.md
+# Invidious object file that gets generated when compiling
+# Invidious with `--cross-compile` argument
+# Example: `crystal build src/invidious.cr --cross-compile`
+/invidious.o

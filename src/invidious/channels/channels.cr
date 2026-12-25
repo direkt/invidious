@@ -38,7 +38,7 @@ struct ChannelVideo
       json.field "authorId", self.ucid
       json.field "authorUrl", "/channel/#{self.ucid}"
       json.field "published", self.published.to_unix
-      json.field "publishedText", translate(locale, "`x` ago", recode_date(self.published, locale))
+      json.field "publishedText", I18n.translate(locale, "`x` ago", recode_date(self.published, locale))
 
       json.field "viewCount", self.views
     end
@@ -93,7 +93,7 @@ struct ChannelVideo
   def to_tuple
     {% begin %}
       {
-        {{@type.instance_vars.map(&.name).splat}}
+        {{ @type.instance_vars.map(&.name).splat }}
       }
     {% end %}
   end
@@ -106,8 +106,21 @@ class ChannelRedirect < Exception
   end
 end
 
+class FetchChannelStats
+  getter rss_feed_missing = Atomic(Int32).new(0)
+  getter rss_request_failed = Atomic(Int32).new(0)
+
+  def record_rss_feed_missing
+    @rss_feed_missing.add(1)
+  end
+
+  def record_rss_request_failed
+    @rss_request_failed.add(1)
+  end
+end
+
 def get_batch_channels(channels)
-  finished_channel = Channel(String | Nil).new
+  finished_channel = Channel(String?).new
   max_threads = 10
 
   spawn do
@@ -123,9 +136,9 @@ def get_batch_channels(channels)
       active_threads += 1
       spawn do
         begin
-          get_channel(ucid)
+          Invidious::Channels::Channels.get_channel(ucid)
           finished_channel.send(ucid)
-        rescue ex
+        rescue
           finished_channel.send(nil)
         ensure
           active_channel.send(nil)
@@ -144,153 +157,320 @@ def get_batch_channels(channels)
   return final
 end
 
-def get_channel(id) : InvidiousChannel
-  channel = Invidious::Database::Channels.select(id)
+module Invidious::Channels::Channels
+  extend self
 
-  if channel.nil? || (Time.utc - channel.updated) > 2.days
-    channel = fetch_channel(id, pull_all_videos: false)
-    Invidious::Database::Channels.insert(channel, update_on_conflict: true)
+  def get_channel(id) : InvidiousChannel
+    channel = Invidious::Database::Channels.select(id)
+
+    if channel.nil? || (Time.utc - channel.updated) > 2.days
+      begin
+        channel = Invidious::Channels::Channels.fetch_channel(id, pull_all_videos: false)
+        Invidious::Database::Channels.insert(channel, update_on_conflict: true)
+      rescue ex : InfoException
+        if channel
+          if ex.message == "Deleted or invalid channel"
+            Invidious::Database::Channels.update_mark_deleted(id)
+          end
+
+          raise ex
+        end
+
+        # RSS feed may be unavailable for some channels.
+        # Fall back to the InnerTube API to get basic channel info.
+        if ex.message == "Deleted or invalid channel"
+          raise ex
+        end
+
+        LOGGER.info("get_channel: RSS failed for #{id} (#{ex.message}), trying InnerTube API")
+        about = Invidious::Channels::About.get_about_info(id)
+        channel = InvidiousChannel.new({
+          id:         id,
+          author:     about.author,
+          updated:    Time.utc,
+          deleted:    false,
+          subscribed: nil,
+        })
+        Invidious::Database::Channels.insert(channel, update_on_conflict: true)
+      rescue ex : Exception
+        if channel
+          raise ex
+        end
+
+        LOGGER.warn("get_channel: fetch failed for #{id}, trying InnerTube API (#{ex.class})")
+        about = Invidious::Channels::About.get_about_info(id)
+        channel = InvidiousChannel.new({
+          id:         id,
+          author:     about.author,
+          updated:    Time.utc,
+          deleted:    false,
+          subscribed: nil,
+        })
+        Invidious::Database::Channels.insert(channel, update_on_conflict: true)
+      end
+    end
+
+    return channel.not_nil!
   end
 
-  return channel
-end
-
-def fetch_channel(ucid, pull_all_videos : Bool)
-  LOGGER.debug("fetch_channel: #{ucid}")
-  LOGGER.trace("fetch_channel: #{ucid} : pull_all_videos = #{pull_all_videos}")
-
-  namespaces = {
-    "yt"      => "http://www.youtube.com/xml/schemas/2015",
-    "media"   => "http://search.yahoo.com/mrss/",
-    "default" => "http://www.w3.org/2005/Atom",
-  }
-
-  LOGGER.trace("fetch_channel: #{ucid} : Downloading RSS feed")
-  rss = YT_POOL.client &.get("/feeds/videos.xml?channel_id=#{ucid}").body
-  LOGGER.trace("fetch_channel: #{ucid} : Parsing RSS feed")
-  rss = XML.parse(rss)
-
-  author = rss.xpath_node("//default:feed/default:title", namespaces)
-  if !author
-    raise InfoException.new("Deleted or invalid channel")
-  end
-
-  author = author.content
-
-  # Auto-generated channels
-  # https://support.google.com/youtube/answer/2579942
-  if author.ends_with?(" - Topic") ||
-     {"Popular on YouTube", "Music", "Sports", "Gaming"}.includes? author
-    auto_generated = true
-  end
-
-  LOGGER.trace("fetch_channel: #{ucid} : author = #{author}, auto_generated = #{auto_generated}")
-
-  channel = InvidiousChannel.new({
-    id:         ucid,
-    author:     author,
-    updated:    Time.utc,
-    deleted:    false,
-    subscribed: nil,
-  })
-
-  LOGGER.trace("fetch_channel: #{ucid} : Downloading channel videos page")
-  videos, continuation = IV::Channel::Tabs.get_videos(channel)
-
-  LOGGER.trace("fetch_channel: #{ucid} : Extracting videos from channel RSS feed")
-  rss.xpath_nodes("//default:feed/default:entry", namespaces).each do |entry|
-    video_id = entry.xpath_node("yt:videoId", namespaces).not_nil!.content
-    title = entry.xpath_node("default:title", namespaces).not_nil!.content
-
-    published = Time.parse_rfc3339(
-      entry.xpath_node("default:published", namespaces).not_nil!.content
-    )
-    updated = Time.parse_rfc3339(
-      entry.xpath_node("default:updated", namespaces).not_nil!.content
-    )
-
-    author = entry.xpath_node("default:author/default:name", namespaces).not_nil!.content
-    ucid = entry.xpath_node("yt:channelId", namespaces).not_nil!.content
-
-    views = entry
-      .xpath_node("media:group/media:community/media:statistics", namespaces)
-      .try &.["views"]?.try &.to_i64? || 0_i64
-
-    channel_video = videos
-      .select(SearchVideo)
-      .select(&.id.== video_id)[0]?
-
-    length_seconds = channel_video.try &.length_seconds
-    length_seconds ||= 0
-
-    live_now = channel_video.try &.badges.live_now?
-    live_now ||= false
-
-    premiere_timestamp = channel_video.try &.premiere_timestamp
-
-    video = ChannelVideo.new({
-      id:                 video_id,
-      title:              title,
-      published:          published,
-      updated:            updated,
-      ucid:               ucid,
-      author:             author,
-      length_seconds:     length_seconds,
-      live_now:           live_now,
-      premiere_timestamp: premiere_timestamp,
-      views:              views,
+  private def insert_channel_video(video : SearchVideo)
+    channel_video = ChannelVideo.new({
+      id:                 video.id,
+      title:              video.title,
+      published:          video.published,
+      updated:            Time.utc,
+      ucid:               video.ucid,
+      author:             video.author,
+      length_seconds:     video.length_seconds,
+      live_now:           video.badges.live_now?,
+      premiere_timestamp: video.premiere_timestamp,
+      views:              video.views,
     })
 
-    LOGGER.trace("fetch_channel: #{ucid} : video #{video_id} : Updating or inserting video")
-
-    # We don't include the 'premiere_timestamp' here because channel pages don't include them,
-    # meaning the above timestamp is always null
-    was_insert = Invidious::Database::ChannelVideos.insert(video)
-
-    if was_insert
-      LOGGER.trace("fetch_channel: #{ucid} : video #{video_id} : Inserted, updating subscriptions")
-      NOTIFICATION_CHANNEL.send(VideoNotification.from_video(video))
-    else
-      LOGGER.trace("fetch_channel: #{ucid} : video #{video_id} : Updated")
+    upsert_result = Invidious::Database::ChannelVideos.insert(channel_video, with_premiere_timestamp: true)
+    if upsert_result.inserted?
+      NOTIFICATION_CHANNEL.send(VideoNotification.from_video(channel_video))
     end
   end
 
-  if pull_all_videos
-    loop do
-      # Keep fetching videos using the continuation token retrieved earlier
-      videos, continuation = IV::Channel::Tabs.get_videos(channel, continuation: continuation)
+  private def normalize_channel_video(video : SearchVideo, channel : AboutChannel) : SearchVideo
+    if video.ucid.empty?
+      video.ucid = channel.ucid
+    end
 
-      count = 0
-      videos.select(SearchVideo).each do |video|
-        count += 1
+    if video.author.empty?
+      video.author = channel.author
+    end
+
+    return video
+  end
+
+  private def fetch_innertube_videos(channel : AboutChannel, pull_all_videos : Bool)
+    videos, continuation = IV::Channel::Tabs.get_videos(channel)
+
+    videos
+      .select(SearchVideo)
+      .each do |video|
+        video = normalize_channel_video(video, channel)
+        insert_channel_video(video)
+      end
+
+    # Also fetch the first page of shorts so they get proper duration
+    shorts, shorts_continuation = IV::Channel::Tabs.get_shorts(channel)
+
+    shorts
+      .select(SearchVideo)
+      .each do |video|
+        # Shorts without a trustworthy publication date pollute subscription ordering.
+        next if video.published == Time.unix(0)
+
+        video = normalize_channel_video(video, channel)
+        insert_channel_video(video)
+      end
+
+    if pull_all_videos
+      loop do
+        break if continuation.nil?
+
+        videos, continuation = IV::Channel::Tabs.get_videos(channel, continuation: continuation)
+        count = 0
+
+        videos
+          .select(SearchVideo)
+          .each do |video|
+            # Red videos have no reliable publish date.
+            next unless Time.utc - video.published > 1.minute
+
+            video = normalize_channel_video(video, channel)
+            insert_channel_video(video)
+            count += 1
+          end
+
+        break if count < 25
+        sleep 500.milliseconds
+      end
+    end
+  end
+
+  def fetch_channel(ucid, pull_all_videos : Bool, stats : FetchChannelStats? = nil)
+    LOGGER.debug("fetch_channel: #{ucid}")
+    LOGGER.trace("fetch_channel: #{ucid} : pull_all_videos = #{pull_all_videos}")
+
+    namespaces = {
+      "yt"      => "http://www.youtube.com/xml/schemas/2015",
+      "media"   => "http://search.yahoo.com/mrss/",
+      "default" => "http://www.w3.org/2005/Atom",
+    }
+
+    begin
+      LOGGER.trace("fetch_channel: #{ucid} : Downloading RSS feed")
+      response = YT_POOL.client &.get("/feeds/videos.xml?channel_id=#{ucid}")
+
+      case response.status_code
+      when 404
+        raise InfoException.new("Deleted or invalid channel")
+      when 200
+        # OK
+      else
+        raise InfoException.new("Could not fetch channel (YouTube returned HTTP #{response.status_code})")
+      end
+
+      LOGGER.trace("fetch_channel: #{ucid} : Parsing RSS feed")
+      rss = XML.parse(response.body)
+
+      author = rss.xpath_node("//default:feed/default:title", namespaces)
+      if !author
+        raise InfoException.new("Deleted or invalid channel")
+      end
+
+      author = author.content
+
+      # Auto-generated channels
+      # https://support.google.com/youtube/answer/2579942
+      if author.ends_with?(" - Topic") ||
+         {"Popular on YouTube", "Music", "Sports", "Gaming"}.includes? author
+        auto_generated = true
+      end
+
+      LOGGER.trace("fetch_channel: #{ucid} : author = #{author}, auto_generated = #{auto_generated}")
+
+      channel = InvidiousChannel.new({
+        id:         ucid,
+        author:     author,
+        updated:    Time.utc,
+        deleted:    false,
+        subscribed: nil,
+      })
+
+      LOGGER.trace("fetch_channel: #{ucid} : Downloading channel videos page")
+      videos, continuation = IV::Channel::Tabs.get_videos(channel)
+
+      LOGGER.trace("fetch_channel: #{ucid} : Downloading channel shorts page")
+      shorts, _ = IV::Channel::Tabs.get_shorts(channel)
+
+      LOGGER.trace("fetch_channel: #{ucid} : Extracting videos from channel RSS feed")
+      rss.xpath_nodes("//default:feed/default:entry", namespaces).each do |entry|
+        video_id = entry.xpath_node("yt:videoId", namespaces).not_nil!.content
+        title = entry.xpath_node("default:title", namespaces).not_nil!.content
+
+        published = Time.parse_rfc3339(
+          entry.xpath_node("default:published", namespaces).not_nil!.content
+        )
+        updated = Time.parse_rfc3339(
+          entry.xpath_node("default:updated", namespaces).not_nil!.content
+        )
+
+        author = entry.xpath_node("default:author/default:name", namespaces).not_nil!.content
+        ucid = entry.xpath_node("yt:channelId", namespaces).not_nil!.content
+
+        views = entry
+          .xpath_node("media:group/media:community/media:statistics", namespaces)
+          .try &.["views"]?.try &.to_i64? || 0_i64
+
+        channel_video = videos
+          .select(SearchVideo)
+          .select(&.id.== video_id)[0]?
+
+        # If not found in the videos tab, check the shorts tab
+        if channel_video.nil?
+          channel_video = shorts
+            .select(SearchVideo)
+            .select(&.id.== video_id)[0]?
+        end
+
+        length_seconds = channel_video.try &.length_seconds
+        length_seconds ||= 0
+
+        live_now = channel_video.try &.badges.live_now?
+        live_now ||= false
+
+        premiere_timestamp = channel_video.try &.premiere_timestamp
+
         video = ChannelVideo.new({
-          id:                 video.id,
-          title:              video.title,
-          published:          video.published,
-          updated:            Time.utc,
-          ucid:               video.ucid,
-          author:             video.author,
-          length_seconds:     video.length_seconds,
-          live_now:           video.badges.live_now?,
-          premiere_timestamp: video.premiere_timestamp,
-          views:              video.views,
+          id:                 video_id,
+          title:              title,
+          published:          published,
+          updated:            updated,
+          ucid:               ucid,
+          author:             author,
+          length_seconds:     length_seconds,
+          live_now:           live_now,
+          premiere_timestamp: premiere_timestamp,
+          views:              views,
         })
 
-        # We are notified of Red videos elsewhere (PubSub), which includes a correct published date,
-        # so since they don't provide a published date here we can safely ignore them.
-        if Time.utc - video.published > 1.minute
-          was_insert = Invidious::Database::ChannelVideos.insert(video)
-          if was_insert
-            NOTIFICATION_CHANNEL.send(VideoNotification.from_video(video))
-          end
+        LOGGER.trace("fetch_channel: #{ucid} : video #{video_id} : Updating or inserting video")
+
+        # We don't include the 'premiere_timestamp' here because channel pages don't include them,
+        # meaning the above timestamp is always null
+        upsert_result = Invidious::Database::ChannelVideos.insert(video)
+
+        if upsert_result.inserted?
+          LOGGER.trace("fetch_channel: #{ucid} : video #{video_id} : Inserted, updating subscriptions")
+          NOTIFICATION_CHANNEL.send(VideoNotification.from_video(video))
+        else
+          LOGGER.trace("fetch_channel: #{ucid} : video #{video_id} : Updated")
         end
       end
 
-      break if count < 25
-      sleep 500.milliseconds
+      if pull_all_videos
+        loop do
+          # Keep fetching videos using the continuation token retrieved earlier
+          videos, continuation = IV::Channel::Tabs.get_videos(channel, continuation: continuation)
+
+          count = 0
+          videos.select(SearchVideo).each do |video|
+            count += 1
+            video = ChannelVideo.new({
+              id:                 video.id,
+              title:              video.title,
+              published:          video.published,
+              updated:            Time.utc,
+              ucid:               video.ucid,
+              author:             video.author,
+              length_seconds:     video.length_seconds,
+              live_now:           video.badges.live_now?,
+              premiere_timestamp: video.premiere_timestamp,
+              views:              video.views,
+            })
+
+            # We are notified of Red videos elsewhere (PubSub), which includes a correct published date,
+            # so since they don't provide a published date here we can safely ignore them.
+            if Time.utc - video.published > 1.minute
+              upsert_result = Invidious::Database::ChannelVideos.insert(video)
+              if upsert_result.inserted?
+                NOTIFICATION_CHANNEL.send(VideoNotification.from_video(video))
+              end
+            end
+          end
+
+          break if count < 25
+          sleep 500.milliseconds
+        end
+      end
+
+      channel.updated = Time.utc
+      return channel
+    rescue ex : InfoException
+      if ex.message == "Deleted or invalid channel"
+        stats.try &.record_rss_feed_missing
+        LOGGER.debug("fetch_channel: RSS feed missing for #{ucid}, falling back to InnerTube")
+      else
+        stats.try &.record_rss_request_failed
+        LOGGER.debug("fetch_channel: RSS request failed for #{ucid} (#{ex.message}), falling back to InnerTube")
+      end
+
+      about = Invidious::Channels::About.get_about_info(ucid)
+      channel = InvidiousChannel.new({
+        id:         about.ucid,
+        author:     about.author,
+        updated:    Time.utc,
+        deleted:    false,
+        subscribed: nil,
+      })
+
+      fetch_innertube_videos(about, pull_all_videos)
+      return channel
     end
   end
-
-  channel.updated = Time.utc
-  return channel
 end

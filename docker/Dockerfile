@@ -1,6 +1,52 @@
-FROM crystallang/crystal:1.16.3-alpine AS builder
+# https://github.com/openssl/openssl/releases/tag/openssl-4.1.1
+ARG OPENSSL_VERSION='4.1.1'
+ARG OPENSSL_SHA256='cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62'
+
+FROM 84codes/crystal:1.22.3-alpine AS dependabot-crystal
+
+# We compile openssl ourselves due to a memory leak in how crystal interacts
+# with openssl
+# Reference: https://github.com/iv-org/invidious/issues/1438#issuecomment-3087636228
+#
+# This stage starts from plain Alpine, not from the Crystal image: the Crystal
+# tag is rebuilt almost daily, which would invalidate the cached OpenSSL build.
+# Keep it on the Alpine release that the Crystal image is based on.
+FROM alpine:3.25 AS openssl-builder
+RUN apk add --no-cache build-base curl perl linux-headers
+
+WORKDIR /
+
+ARG OPENSSL_VERSION
+ARG OPENSSL_SHA256
+RUN curl -Ls "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" --output openssl-${OPENSSL_VERSION}.tar.gz
+RUN echo "${OPENSSL_SHA256}  openssl-${OPENSSL_VERSION}.tar.gz" | sha256sum -c
+RUN tar -xzf openssl-${OPENSSL_VERSION}.tar.gz
+
+# Invidious links statically, so only the static libraries are needed.
+RUN cd openssl-${OPENSSL_VERSION} && \
+    ./Configure --openssldir=/etc/ssl no-apps no-docs no-shared no-tests && \
+    make -j$(nproc) build_libs
+
+# Only what the final link needs, so that CI can cache a few megabytes instead
+# of the whole build tree.
+FROM scratch AS openssl
+ARG OPENSSL_VERSION
+COPY --from=openssl-builder /openssl-${OPENSSL_VERSION}/include /openssl-${OPENSSL_VERSION}/include
+COPY --from=openssl-builder /openssl-${OPENSSL_VERSION}/*.a /openssl-${OPENSSL_VERSION}/*.pc /openssl-${OPENSSL_VERSION}/
+
+# Fetched in its own stage so that it runs alongside the others. As a macro of
+# the main program, the script would first be compiled in release mode.
+FROM dependabot-crystal AS player-dependencies
+WORKDIR /invidious
+COPY ./scripts/fetch-player-dependencies.cr ./scripts/
+COPY ./videojs-dependencies.yml ./videojs-dependencies.yml
+COPY ./assets/videojs/ ./assets/videojs/
+RUN crystal run ./scripts/fetch-player-dependencies.cr
+
+FROM dependabot-crystal AS builder
 
 RUN apk add --no-cache sqlite-static yaml-static
+RUN apk del openssl-dev openssl-libs-static
 
 ARG release
 
@@ -14,25 +60,33 @@ COPY ./src/ ./src/
 # See definition of CURRENT_BRANCH, CURRENT_COMMIT and CURRENT_VERSION.
 COPY ./.git/ ./.git/
 
-# Required for fetching player dependencies
+# Required by the macros that hash the assets and list the JS licenses
 COPY ./scripts/ ./scripts/
 COPY ./assets/ ./assets/
-COPY ./videojs-dependencies.yml ./videojs-dependencies.yml
+COPY --from=player-dependencies /invidious/assets/videojs/ ./assets/videojs/
 
 RUN crystal spec --warnings all \
-    --link-flags "-lxml2 -llzma"    
+    --link-flags "-lxml2 -llzma"
+
+ARG OPENSSL_VERSION
+COPY --from=openssl /openssl-${OPENSSL_VERSION} /openssl-${OPENSSL_VERSION}
+
 RUN --mount=type=cache,target=/root/.cache/crystal if [[ "${release}" == 1 ]] ; then \
+        PKG_CONFIG_PATH=/openssl-${OPENSSL_VERSION} \
         crystal build ./src/invidious.cr \
         --release \
         --static --warnings all \
+        -Dskip_videojs_download \
         --link-flags "-lxml2 -llzma"; \
     else \
+        PKG_CONFIG_PATH=/openssl-${OPENSSL_VERSION} \
         crystal build ./src/invidious.cr \
         --static --warnings all \
+        -Dskip_videojs_download \
         --link-flags "-lxml2 -llzma"; \
     fi
 
-FROM alpine:3.21
+FROM alpine:3.24
 RUN apk add --no-cache rsvg-convert ttf-opensans tini tzdata
 WORKDIR /invidious
 RUN addgroup -g 1000 -S invidious && \

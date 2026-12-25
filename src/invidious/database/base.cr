@@ -13,10 +13,17 @@ module Invidious::Database
 
     Invidious::Database.check_table("channels", InvidiousChannel)
     Invidious::Database.check_table("channel_videos", ChannelVideo)
+    Invidious::Database::ChannelVideos.prune_invalid
     Invidious::Database.check_table("playlists", InvidiousPlaylist)
     Invidious::Database.check_table("playlist_videos", PlaylistVideo)
     Invidious::Database.check_table("nonces", Nonce)
+    Invidious::Database.check_table("recommendation_seeds", Invidious::Database::RecommendationSeedRecord)
+    Invidious::Database.check_table("recommendation_feedback", Invidious::Database::RecommendationFeedbackRecord)
+    Invidious::Database.check_table("video_recommendations", Invidious::Database::RecommendationSnapshotRecord)
+    Invidious::Database.check_table("recommendation_feeds", Invidious::Database::RecommendationFeedCacheRecord)
+    Invidious::Database.check_table("video_embeddings")
     Invidious::Database.check_table("session_ids", SessionId)
+    Invidious::Database.check_table("subscription_groups")
     Invidious::Database.check_table("users", User)
     Invidious::Database.check_table("videos", Video)
 
@@ -45,7 +52,7 @@ module Invidious::Database
     # Create table if it doesn't exist
     begin
       PG_DB.exec("SELECT * FROM #{table_name} LIMIT 0")
-    rescue ex
+    rescue
       LOGGER.info("check_table: check_table: CREATE TABLE #{table_name}")
 
       PG_DB.using_connection do |conn|

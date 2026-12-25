@@ -2,11 +2,11 @@ struct Preferences
   include JSON::Serializable
   include YAML::Serializable
 
-  SHORTS_MIN_LENGTH = 1
-  SHORTS_MAX_LENGTH = 300
-
   property annotations : Bool = CONFIG.default_user_preferences.annotations
   property annotations_subscribed : Bool = CONFIG.default_user_preferences.annotations_subscribed
+  property sponsor_block : Bool = CONFIG.default_user_preferences.sponsor_block
+  property sponsor_block_auto_skip : Bool = CONFIG.default_user_preferences.sponsor_block_auto_skip
+  property sponsor_block_categories : Array(String) = CONFIG.default_user_preferences.sponsor_block_categories
   property preload : Bool = CONFIG.default_user_preferences.preload
   property autoplay : Bool = CONFIG.default_user_preferences.autoplay
   property automatic_instance_redirect : Bool = CONFIG.default_user_preferences.automatic_instance_redirect
@@ -27,7 +27,14 @@ struct Preferences
   property latest_only : Bool = CONFIG.default_user_preferences.latest_only
   property listen : Bool = CONFIG.default_user_preferences.listen
   property local : Bool = CONFIG.default_user_preferences.local
+  @[JSON::Field(converter: Preferences::StringToList)]
+  @[YAML::Field(converter: Preferences::StringToList)]
+  property blocked_channels : Array(String) = CONFIG.default_user_preferences.blocked_channels
+  @[JSON::Field(converter: Preferences::StringToList)]
+  @[YAML::Field(converter: Preferences::StringToList)]
+  property blocked_phrases : Array(String) = CONFIG.default_user_preferences.blocked_phrases
   property watch_history : Bool = CONFIG.default_user_preferences.watch_history
+  property use_watch_history_for_recommendations : Bool = CONFIG.default_user_preferences.use_watch_history_for_recommendations
   property vr_mode : Bool = CONFIG.default_user_preferences.vr_mode
   property show_nick : Bool = CONFIG.default_user_preferences.show_nick
 
@@ -59,13 +66,9 @@ struct Preferences
   property extend_desc : Bool = CONFIG.default_user_preferences.extend_desc
   property volume : Int32 = CONFIG.default_user_preferences.volume
   property save_player_pos : Bool = CONFIG.default_user_preferences.save_player_pos
+  property shorts_threshold : Int32 = CONFIG.default_user_preferences.shorts_threshold
   property default_playlist : String? = nil
-  property hide_shorts : Bool = CONFIG.default_user_preferences.hide_shorts
-  property shorts_only_feed : Bool = CONFIG.default_user_preferences.shorts_only_feed
-
-  @[JSON::Field(converter: Preferences::ShortsLengthConverter)]
-  @[YAML::Field(converter: Preferences::ShortsLengthConverter)]
-  property shorts_max_length : Int32 = CONFIG.default_user_preferences.shorts_max_length
+  property search_privacy : Bool = CONFIG.default_user_preferences.search_privacy
 
   module BoolToString
     def self.to_json(value : String, json : JSON::Builder)
@@ -81,7 +84,7 @@ struct Preferences
         else
           result
         end
-      rescue ex
+      rescue
         if value.read_bool
           "dark"
         else
@@ -127,30 +130,6 @@ struct Preferences
 
     def self.from_yaml(ctx : YAML::ParseContext, node : YAML::Nodes::Node) : Int32
       node.value.clamp(0, MAX_ITEMS_PER_PAGE)
-    end
-  end
-
-  module ShortsLengthConverter
-    def self.to_json(value : Int32, json : JSON::Builder)
-      json.number value
-    end
-
-    def self.from_json(value : JSON::PullParser) : Int32
-      value.read_int.clamp(SHORTS_MIN_LENGTH, SHORTS_MAX_LENGTH).to_i32
-    end
-
-    def self.to_yaml(value : Int32, yaml : YAML::Nodes::Builder)
-      yaml.scalar value
-    end
-
-    def self.from_yaml(ctx : YAML::ParseContext, node : YAML::Nodes::Node) : Int32
-      unless node.is_a?(YAML::Nodes::Scalar)
-        return CONFIG.default_user_preferences.shorts_max_length
-      end
-
-      raw = node.value
-      parsed = raw.empty? ? nil : raw.to_i?
-      (parsed || CONFIG.default_user_preferences.shorts_max_length).clamp(SHORTS_MIN_LENGTH, SHORTS_MAX_LENGTH)
     end
   end
 
@@ -231,7 +210,7 @@ struct Preferences
         value.read_array do
           result << HTML.escape(value.read_string[0, 100])
         end
-      rescue ex
+      rescue
         result = [HTML.escape(value.read_string[0, 100]), ""]
       end
 
@@ -260,7 +239,7 @@ struct Preferences
 
           result << HTML.escape(item.value[0, 100])
         end
-      rescue ex
+      rescue
         if node.is_a?(YAML::Nodes::Scalar)
           result = [HTML.escape(node.value[0, 100]), ""]
         else
@@ -269,6 +248,85 @@ struct Preferences
       end
 
       result
+    end
+  end
+
+  module StringToList
+    MAX_LIST_ITEMS  = 100
+    MAX_ENTRY_BYTES = 100
+
+    def self.to_json(value : Array(String), json : JSON::Builder)
+      json.array do
+        value.each do |element|
+          json.string element
+        end
+      end
+    end
+
+    def self.from_json(value : JSON::PullParser) : Array(String)
+      if value.kind.string?
+        from_text(value.read_string)
+      else
+        result = [] of String
+        value.read_array do
+          result << value.read_string
+        end
+        normalize(result)
+      end
+    end
+
+    def self.to_yaml(value : Array(String), yaml : YAML::Nodes::Builder)
+      yaml.sequence do
+        value.each do |element|
+          yaml.scalar element
+        end
+      end
+    end
+
+    def self.from_yaml(ctx : YAML::ParseContext, node : YAML::Nodes::Node) : Array(String)
+      if node.is_a?(YAML::Nodes::Sequence)
+        result = [] of String
+        node.nodes.each do |item|
+          unless item.is_a?(YAML::Nodes::Scalar)
+            node.raise "Expected scalar, not #{item.class}"
+          end
+
+          result << item.value
+        end
+
+        normalize(result)
+      elsif node.is_a?(YAML::Nodes::Scalar)
+        from_text(node.value)
+      else
+        node.raise "Expected scalar or sequence, not #{node.class}"
+      end
+    end
+
+    def self.from_text(value : String?) : Array(String)
+      return [] of String if value.nil?
+
+      normalize(value.split(/[\r\n,]+/))
+    end
+
+    def self.normalize(values : Enumerable(String)) : Array(String)
+      results = [] of String
+      seen = Hash(String, Bool).new(false)
+
+      values.each do |entry|
+        # Store literal text for matching. Templates escape it when rendering.
+        # Discard an incomplete trailing UTF-8 character after the byte limit.
+        normalized = entry.strip.byte_slice(0, MAX_ENTRY_BYTES).scrub("").strip
+        next if normalized.empty?
+
+        dedupe_key = normalized.downcase
+        next if seen[dedupe_key]
+
+        seen[dedupe_key] = true
+        results << normalized
+        break if results.size >= MAX_LIST_ITEMS
+      end
+
+      results
     end
   end
 

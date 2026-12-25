@@ -31,17 +31,26 @@ module Invidious::Videos
 
     # Parse the JSON structure from Youtube
     def self.from_yt_json(container : JSON::Any, length_seconds : Int32) : Array(Storyboard)
+      return [] of Storyboard if container.as_h?.nil?
+
       # Livestream storyboards are a bit different
-      # TODO: document exactly how
+      # Format:
+      #   https://i.ytimg.com/sb/<video_id>/storyboard_live_90_3x3_b0/M$M.jpg?...#159#90#3#3
+      #   | template URL                                                        | w | h | c | r
+      #
+      # The live spec does not include interval/count metadata, so those values
+      # are resolved later when the VTT is requested.
       if storyboard = container.dig?("playerLiveStoryboardSpecRenderer", "spec").try &.as_s
+        url, width, height, columns, rows = storyboard.split("#")
+
         return [Storyboard.new(
-          url: URI.parse(storyboard.split("#")[0]),
-          width: 106,
-          height: 60,
+          url: URI.parse(url),
+          width: width.to_i,
+          height: height.to_i,
           count: -1,
-          interval: 5000,
-          rows: 3,
-          columns: 3,
+          interval: 0,
+          rows: rows.to_i,
+          columns: columns.to_i,
           images_count: -1
         )]
       end

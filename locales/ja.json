@@ -60,7 +60,6 @@
     "preferences_volume_label": "プレイヤーの音量: ",
     "preferences_comments_label": "デフォルトのコメント: ",
     "youtube": "YouTube",
-    "reddit": "Reddit",
     "preferences_captions_label": "優先する字幕: ",
     "Fallback captions: ": "フォールバック時の字幕: ",
     "preferences_related_videos_label": "関連動画を表示: ",
@@ -157,12 +156,10 @@
     "Premieres `x`": "`x`にプレミア公開",
     "Hi! Looks like you have JavaScript turned off. Click here to view comments, keep in mind they may take a bit longer to load.": "やあ！君は JavaScript を無効にしているのかな？ここをクリックしてコメントを見れるけど、読み込みには少し時間がかかることがあるのを覚えておいてね。",
     "View YouTube comments": "YouTube のコメントを表示",
-    "View more comments on Reddit": "Reddit でコメントをもっと見る",
     "View `x` comments": {
         "([^.,0-9]|^)1([^.,0-9]|$)": "`x` 件のコメントを表示",
         "": "`x` 件のコメントを表示"
     },
-    "View Reddit comments": "Reddit のコメントを表示",
     "Hide replies": "返信を非表示",
     "Show replies": "返信を表示",
     "Incorrect password": "パスワードが間違っています",
@@ -377,7 +374,6 @@
     "preferences_quality_dash_option_4320p": "4320p",
     "preferences_quality_dash_option_240p": "240p",
     "preferences_quality_dash_option_144p": "144p",
-    "preferences_quality_option_hd720": "HD720",
     "preferences_quality_option_medium": "中",
     "preferences_quality_option_small": "小",
     "invidious": "Invidious",
@@ -487,5 +483,9 @@
     "timeline_parse_error_placeholder_heading": "この項目を解析できません",
     "timeline_parse_error_show_technical_details": "技術的詳細を表示",
     "preferences_default_playlist": "デフォルトのプレイリスト: ",
-    "preferences_default_playlist_none": "デフォルトのプレイリストは設定されていません"
+    "preferences_default_playlist_none": "デフォルトのプレイリストは設定されていません",
+    "Livestreams": "ライブ配信",
+    "dmca_content": "このインスタンスでは、DMCA/著作権侵害に関する通知がインスタンス管理者宛に送付されたため、この動画をダウンロードすることはできません。",
+    "preferences_search_privacy_label": "検索のプライバシー: ",
+    "preferences_search_privacy_description": "この設定を有効にすると、検索クエリーがブラウザーの履歴に保存されなくなります。"
 }

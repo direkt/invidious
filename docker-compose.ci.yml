@@ -1,0 +1,44 @@
+# Used by the "Test Docker build" jobs in .github/workflows/ci.yml.
+#
+# docker-compose.yml describes a deployment: it runs prebuilt images, needs
+# secrets from .env and mounts paths of the host. This file only builds the
+# image and starts it next to an empty database.
+services:
+  invidious:
+    image: invidious-ci:latest
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    ports:
+      - "127.0.0.1:${INVIDIOUS_CI_PORT:-3000}:3000"
+    depends_on:
+      invidious-db:
+        condition: service_healthy
+    environment:
+      INVIDIOUS_CONFIG: |
+        db:
+          dbname: invidious
+          user: kemal
+          password: kemal
+          host: invidious-db
+          port: 5432
+        check_tables: true
+        hmac_key: "docker-build-hmac-key"
+
+  invidious-db:
+    image: pgvector/pgvector:pg14
+    volumes:
+      - ./config/sql:/config/sql
+      - ./docker/init-invidious-db.sh:/docker-entrypoint-initdb.d/init-invidious-db.sh
+    environment:
+      POSTGRES_DB: invidious
+      POSTGRES_USER: kemal
+      POSTGRES_PASSWORD: kemal
+    healthcheck:
+      # Over TCP, because the temporary server that runs the init scripts only
+      # listens on the Unix socket. The default interval of 30s would add 30s
+      # to every run.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 1s
+      timeout: 5s
+      retries: 60

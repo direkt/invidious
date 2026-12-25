@@ -1,37 +1,32 @@
 <% content_for "header" do %>
-<title><%= translate(locale, "Subscriptions") %> - Invidious</title>
+<title><%= I18n.translate(locale, "Subscriptions") %> - Invidious</title>
 <link rel="alternate" type="application/rss+xml" title="RSS" href="/feed/private?token=<%= token %>" />
 <% end %>
 
 <%= rendered "components/feed_menu" %>
 
-<% active_tab ||= "all" %>
-<% show_shorts_tab ||= false %>
-<% all_tab_url ||= "/feed/subscriptions" %>
-<% shorts_tab_url ||= "/feed/subscriptions?tab=shorts" %>
-
-<div class="pure-menu pure-menu-horizontal h-box feed-sub-tabs">
-    <ul class="pure-menu-list">
-        <li class="pure-menu-item <%= active_tab == "all" ? "pure-menu-selected" : "" %>">
-            <a class="pure-menu-link" href="<%= all_tab_url %>"><%= translate(locale, "Subscriptions") %></a>
-        </li>
-        <% if show_shorts_tab %>
-        <li class="pure-menu-item <%= active_tab == "shorts" ? "pure-menu-selected" : "" %>">
-            <a class="pure-menu-link" href="<%= shorts_tab_url %>"><%= translate(locale, "subscriptions_shorts_tab_label") %></a>
-        </li>
-        <% end %>
-    </ul>
+<% if !groups_for_user.empty? %>
+<div class="h-box" style="text-align:center;">
+    <strong><%= I18n.translate(locale, "Group:") %></strong>
+    <a href="/feed/subscriptions"<% if !group_name %> style="font-weight:bold;"<% end %>><%= I18n.translate(locale, "All") %></a>
+    <% groups_for_user.each do |gn| %>
+        &middot;
+        <a href="/feed/subscriptions?group=<%= URI.encode_www_form(gn) %>"<% if gn == group_name %> style="font-weight:bold;"<% end %>><%= HTML.escape(gn) %></a>
+    <% end %>
+    &middot;
+    <a href="/subscription_groups"><%= I18n.translate(locale, "edit") %></a>
 </div>
+<% end %>
 
 <div class="pure-g h-box">
     <div class="pure-u-1-3">
         <h3>
-            <a href="/subscription_manager"><%= translate(locale, "Manage subscriptions") %></a>
+            <a href="/subscription_manager"><%= I18n.translate(locale, "Manage subscriptions") %></a>
         </h3>
     </div>
     <div class="pure-u-1-3">
         <h3 style="text-align:center">
-            <a href="/feed/history"><%= translate(locale, "Watch history") %></a>
+            <a href="/feed/history"><%= I18n.translate(locale, "Watch history") %></a>
         </h3>
     </div>
     <div class="pure-u-1-3">
@@ -41,10 +36,10 @@
     </div>
 </div>
 
-<% if active_tab == "all" && CONFIG.enable_user_notifications %>
+<% if CONFIG.enable_user_notifications %>
 
 <center>
-    <%= translate_count(locale, "subscriptions_unseen_notifs_count", notifications.size) %>
+    <%= I18n.translate_count(locale, "subscriptions_unseen_notifs_count", notifications.size) %>
 </center>
 
 <% if !notifications.empty? %>
@@ -74,16 +69,9 @@
 </script>
 <script src="/js/watched_widget.js"></script>
 
-<% visible_items = active_tab == "shorts" ? shorts : videos %>
-
-<% if active_tab == "shorts" && visible_items.empty? %>
-<div class="h-box">
-    <p><%= translate(locale, "subscriptions_shorts_empty_message") %></p>
-</div>
-<% end %>
 
 <div class="pure-g">
-<% visible_items.each do |item| %>
+<% videos.each do |item| %>
     <%= rendered "components/item" %>
 <% end %>
 </div>
@@ -91,22 +79,9 @@
 <script src="/js/watched_indicator.js"></script>
 
 <%=
-  # Calculate pagination based on active tab
-  # total_fetched now represents the original database query count before separation
-  total_fetched = env.get?("total_fetched").try &.as(Int32) || 0
-
-  if active_tab == "shorts"
-    # For shorts tab, show next if we got a full page of shorts
-    show_next = shorts.size == max_results
-  else
-    # For all tab, show next if the database query returned a full page
-    # This indicates there might be more items available
-    show_next = total_fetched == max_results
-  end
-
   IV::Frontend::Pagination.nav_numeric(locale,
     base_url: base_url,
     current_page: page,
-    show_next: show_next
+    show_next: (page_size == max_results)
   )
 %>

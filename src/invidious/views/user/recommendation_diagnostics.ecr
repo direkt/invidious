@@ -1,0 +1,98 @@
+<% content_for "header" do %>
+<title><%= I18n.translate(locale, "recommendation_diagnostics_title") %> - Invidious</title>
+<% end %>
+
+<div class="recommendation-diagnostics h-box">
+    <header class="diagnostics-header">
+        <div>
+            <h1><%= I18n.translate(locale, "recommendation_diagnostics_title") %></h1>
+            <p><%= I18n.translate(locale, "recommendation_diagnostics_explanation") %></p>
+        </div>
+        <a class="pure-button pure-button-primary" href="/feed/for_you"><%= I18n.translate(locale, "recommendation_view_for_you") %></a>
+    </header>
+
+    <div class="diagnostics-stats">
+        <section class="diagnostics-stat"><span><%= I18n.translate(locale, "recommendation_cache_items") %></span><strong><%= cached_items.size %></strong></section>
+        <section class="diagnostics-stat"><span><%= I18n.translate(locale, "recommendation_watch_seeds") %></span><strong><%= diagnostics.seeds.size %></strong></section>
+        <section class="diagnostics-stat"><span><%= I18n.translate(locale, "recommendation_feedback_entries") %></span><strong><%= diagnostics.feedback.size %></strong></section>
+        <section class="diagnostics-stat"><span><%= I18n.translate(locale, "recommendation_embedded_seeds") %></span><strong><%= diagnostics.embedded_seed_count %> / <%= diagnostics.seeds.size %></strong></section>
+    </div>
+
+    <div class="diagnostics-grid">
+        <section class="diagnostics-panel">
+            <h2><%= I18n.translate(locale, "recommendation_cache") %></h2>
+            <% if cache = diagnostics.cached %>
+                <dl class="diagnostics-list">
+                    <dt><%= I18n.translate(locale, "recommendation_cache_updated") %></dt>
+                    <dd><%= I18n.translate(locale, "`x` ago", recode_date(cache.updated, locale)) %></dd>
+                    <dt><%= I18n.translate(locale, "recommendation_cache_fingerprint") %></dt>
+                    <dd><code><%= HTML.escape(cache.fingerprint[0, {cache.fingerprint.size, 16}.min]) %></code></dd>
+                </dl>
+            <% else %>
+                <p class="diagnostics-empty"><%= I18n.translate(locale, "recommendation_cache_empty") %></p>
+            <% end %>
+        </section>
+
+        <section class="diagnostics-panel">
+            <h2><%= I18n.translate(locale, "recommendation_source_mix") %></h2>
+            <% if diagnostics.source_counts.empty? %>
+                <p class="diagnostics-empty"><%= I18n.translate(locale, "recommendation_source_empty") %></p>
+            <% else %>
+                <% diagnostics.source_counts.to_a.sort_by { |entry| {-entry[1], entry[0]} }.each do |source, count| %>
+                    <% percent = cached_items.empty? ? 0 : ((count * 100.0) / cached_items.size).round.to_i %>
+                    <div class="source-mix-row">
+                        <div><span><%= HTML.escape(source.gsub('_', ' ').capitalize) %></span><strong><%= count %> · <%= percent %>%</strong></div>
+                        <progress value="<%= count %>" max="<%= cached_items.size %>"><%= percent %>%</progress>
+                    </div>
+                <% end %>
+            <% end %>
+        </section>
+
+        <section class="diagnostics-panel">
+            <h2><%= I18n.translate(locale, "recommendation_learning_data") %></h2>
+            <dl class="diagnostics-list">
+                <dt><%= I18n.translate(locale, "recommendation_total_embeddings") %></dt><dd><%= diagnostics.total_embedding_count %></dd>
+                <dt><%= I18n.translate(locale, "recommendation_watch_seeds") %></dt><dd><%= diagnostics.seeds.size %> / <%= Invidious::Database::RecommendationSeeds::MAX_SEEDS %></dd>
+            </dl>
+            <% unless CONFIG.semantic_recommendations_enabled %><p class="diagnostics-note"><%= I18n.translate(locale, "recommendation_semantic_disabled") %></p><% end %>
+        </section>
+
+        <section class="diagnostics-panel">
+            <h2><%= I18n.translate(locale, "recommendation_recent_feedback") %></h2>
+            <% if diagnostics.feedback.empty? %>
+                <p class="diagnostics-empty"><%= I18n.translate(locale, "recommendation_no_feedback") %></p>
+            <% else %>
+                <ul class="diagnostics-feedback">
+                    <% diagnostics.feedback.first(8).each do |entry| %>
+                        <li><strong><%= HTML.escape(entry.action.capitalize) %></strong> <%= HTML.escape(entry.target_type) %> <code><%= HTML.escape(entry.target_id) %></code></li>
+                    <% end %>
+                </ul>
+            <% end %>
+        </section>
+    </div>
+
+    <section class="diagnostics-panel diagnostics-ranking">
+        <h2><%= I18n.translate(locale, "recommendation_top_scores") %></h2>
+        <% if top_items.empty? %>
+            <p class="diagnostics-empty"><%= I18n.translate(locale, "recommendation_score_empty") %></p>
+        <% else %>
+            <div class="diagnostics-table-wrap">
+                <table class="pure-table pure-table-horizontal diagnostics-table">
+                    <thead><tr><th>Video</th><th>Source</th><th><%= I18n.translate(locale, "recommendation_score_total") %></th><th><%= I18n.translate(locale, "recommendation_score_details") %></th></tr></thead>
+                    <tbody>
+                    <% top_items.each do |item| %>
+                        <% score = item.score_breakdown %>
+                        <% parts = {"cooccurrence" => score.cooccurrence, "recency" => score.seed_recency, "freshness" => score.freshness, "locale" => score.locale_match, "region" => score.region_match, "popularity" => score.popularity, "feedback" => score.feedback, "semantic" => score.semantic_affinity, "diversity" => score.diversity_penalty, "jitter" => score.jitter}.reject { |_, value| value == 0 } %>
+                        <tr>
+                            <td><a href="/watch?v=<%= item.id %>"><%= HTML.escape(item.title) %></a><small><%= HTML.escape(item.author) %></small></td>
+                            <td><span class="diagnostics-source"><%= HTML.escape(item.source.gsub('_', ' ')) %></span></td>
+                            <td><strong><%= score.total %></strong></td>
+                            <td><details><summary><%= parts.size %> signals</summary><div class="score-chips"><% parts.each do |name, value| %><span><%= name %> <strong><%= value > 0 ? "+#{value}" : value %></strong></span><% end %></div></details></td>
+                        </tr>
+                    <% end %>
+                    </tbody>
+                </table>
+            </div>
+        <% end %>
+    </section>
+</div>

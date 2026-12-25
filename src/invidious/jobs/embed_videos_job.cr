@@ -1,0 +1,113 @@
+require "digest/md5"
+
+class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
+  # Background worker: embeds the shared discovery catalog and watch seeds,
+  # including search/trending candidates outside channel_videos, and pushes them
+  # through the embedder sidecar in batches.
+
+  IDLE_SLEEP_SECONDS = 120
+
+  def begin
+    loop do
+      cycle_started = Time.utc
+      total_embedded = 0
+      total_skipped = 0
+      embedder_errors = 0
+      cycle_target = CONFIG.embedder_job_batch_limit.clamp(1, 10_000)
+      batch_size = CONFIG.embedder_batch_size.clamp(1, 256)
+
+      begin
+        while total_embedded + total_skipped < cycle_target
+          remaining = cycle_target - total_embedded - total_skipped
+          take = {remaining, batch_size}.min
+          pending = Invidious::Database::VideoEmbeddings.select_pending(take)
+          break if pending.empty?
+
+          begin
+            embeddings = request_embeddings(pending.map(&.text))
+          rescue ex
+            embedder_errors += 1
+            LOGGER.warn("EmbedVideosJob: embedder call failed: #{ex.message}")
+            break
+          end
+
+          if embeddings.size != pending.size
+            LOGGER.warn("EmbedVideosJob: embedder returned #{embeddings.size} vectors for #{pending.size} inputs, aborting batch")
+            total_skipped += pending.size
+            break
+          end
+
+          pending.each_with_index do |entry, index|
+            vector = embeddings[index]
+            if vector.empty?
+              total_skipped += 1
+              next
+            end
+            fingerprint = text_fingerprint(entry.text)
+            begin
+              Invidious::Database::VideoEmbeddings.upsert(entry.video_id, fingerprint, vector)
+              total_embedded += 1
+            rescue ex
+              LOGGER.warn("EmbedVideosJob: upsert failed for #{entry.video_id}: #{ex.message}")
+              total_skipped += 1
+            end
+          end
+        end
+      rescue ex
+        LOGGER.warn("EmbedVideosJob: cycle aborted: #{ex.message}")
+      end
+
+      if total_embedded > 0 || embedder_errors > 0
+        total_count = Invidious::Database::VideoEmbeddings.count
+        elapsed = (Time.utc - cycle_started).total_seconds.round(1)
+        LOGGER.info("EmbedVideosJob: embedded=#{total_embedded} skipped=#{total_skipped} errors=#{embedder_errors} total_stored=#{total_count} elapsed=#{elapsed}s")
+      end
+
+      sleep_seconds = if total_embedded == 0
+                        IDLE_SLEEP_SECONDS
+                      else
+                        CONFIG.embedder_job_interval.clamp(5, 3600)
+                      end
+      sleep sleep_seconds.seconds
+    end
+  end
+
+  private def text_fingerprint(text : String) : String
+    Digest::MD5.hexdigest(text)
+  end
+
+  private def request_embeddings(texts : Array(String)) : Array(Array(Float32))
+    url = CONFIG.embedder_url.to_s
+    raise "embedder_url not configured" if url.empty?
+
+    uri = URI.parse(url)
+    client = HTTP::Client.new(uri)
+    client.connect_timeout = 5.seconds
+    client.read_timeout = 60.seconds
+
+    headers = HTTP::Headers.new
+    headers["Content-Type"] = "application/json"
+    unless CONFIG.embedder_auth_token.empty?
+      headers["Authorization"] = "Bearer #{CONFIG.embedder_auth_token}"
+    end
+
+    body = {texts: texts}.to_json
+    response = begin
+      client.post("/embed", headers: headers, body: body)
+    ensure
+      client.close
+    end
+
+    unless response.status_code == 200
+      raise "embedder returned #{response.status_code}: #{response.body[0, 200]}"
+    end
+
+    parsed = JSON.parse(response.body)
+    embeddings_any = parsed["embeddings"]?
+    raise "embedder response missing 'embeddings'" unless embeddings_any
+
+    embeddings_any.as_a.map do |row|
+      row.as_a.map { |value| value.as_f.to_f32 }
+    end
+  end
+end

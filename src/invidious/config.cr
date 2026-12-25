@@ -20,6 +20,9 @@ struct ConfigPreferences
 
   property annotations : Bool = false
   property annotations_subscribed : Bool = false
+  property sponsor_block : Bool = false
+  property sponsor_block_auto_skip : Bool = false
+  property sponsor_block_categories : Array(String) = ["sponsor", "intro", "outro", "interaction", "selfpromo", "music_offtopic", "preview"]
   property preload : Bool = true
   property autoplay : Bool = false
   property captions : Array(String) = ["", "", ""]
@@ -32,13 +35,14 @@ struct ConfigPreferences
   property local : Bool = false
   property locale : String = "en-US"
   property watch_history : Bool = true
+  property use_watch_history_for_recommendations : Bool = true
   property max_results : Int32 = 40
   property notifications_only : Bool = false
   property player_style : String = "invidious"
   property quality : String = "dash"
   property quality_dash : String = "auto"
   property default_home : String? = "Popular"
-  property feed_menu : Array(String) = ["Popular", "Trending", "Subscriptions", "Playlists"]
+  property feed_menu : Array(String) = ["Popular", "Trending", "For You", "Subscriptions", "Playlists"]
   property automatic_instance_redirect : Bool = false
   property region : String = "US"
   property related_videos : Bool = true
@@ -52,27 +56,33 @@ struct ConfigPreferences
   property vr_mode : Bool = true
   property show_nick : Bool = true
   property save_player_pos : Bool = false
-  property hide_shorts : Bool = false
-  property shorts_only_feed : Bool = false
-  @[YAML::Field(converter: Preferences::ShortsLengthConverter)]
-  property shorts_max_length : Int32 = 60
+  property shorts_threshold : Int32 = 60
+  property blocked_channels : Array(String) = [] of String
+  property blocked_phrases : Array(String) = [] of String
   @[YAML::Field(ignore: true)]
   property default_playlist : String? = nil
+  property search_privacy : Bool = false
 
   def to_tuple
     {% begin %}
       {
-        {{(@type.instance_vars.map { |var| "#{var.name}: #{var.name}".id }).splat}}
+        {{ (@type.instance_vars.map { |var| "#{var.name}: #{var.name}".id }).splat }}
       }
     {% end %}
   end
 end
 
+# Outbound proxy configuration. The name is kept for config backwards
+# compatibility; `type` selects the protocol (HTTP CONNECT or SOCKS5).
 struct HTTPProxyConfig
   include YAML::Serializable
 
-  property user : String
-  property password : String
+  # Proxy protocol: "http" (HTTP CONNECT, the default), "socks5", or "socks5h".
+  # SOCKS5 resolves target hostnames on the proxy side (SOCKS5h semantics).
+  property type : String = "http"
+  # Credentials are optional: omit both for an unauthenticated proxy.
+  property user : String? = nil
+  property password : String? = nil
   property host : String
   property port : Int32
 end
@@ -115,6 +125,15 @@ class Config
   # Used for crawling channels: threads should check all videos uploaded by a channel
   property full_refresh : Bool = false
 
+  # RefreshRecentViewsJob: tops up view counts for recent channel_videos
+  # rows so the trending-in-subs feed can rank freshly-fetched uploads.
+  # Turn off if the companion is rate-limited.
+  property refresh_recent_views_enabled : Bool = true
+  @[YAML::Field(converter: Preferences::TimeSpanConverter)]
+  property refresh_recent_views_interval : Time::Span = 15.minutes
+  property refresh_recent_views_batch : Int32 = 50
+  property refresh_recent_views_lookback_hours : Int32 = 48
+
   # Jobs config structure. See jobs.cr and jobs/base_job.cr
   property jobs = Invidious::Jobs::JobsConfig.new
 
@@ -124,6 +143,8 @@ class Config
   property hmac_key : String = ""
   # Domain to be used for links to resources on the site where an absolute URL is required
   property domain : String?
+  # Additional domain list that is going to be used for cookie domain validation
+  property alternative_domains : Array(String) = [] of String
   # Subscribe to channels using PubSubHubbub (requires domain, hmac_key)
   property use_pubsub_feeds : Bool | Int32 = false
   property popular_enabled : Bool = true
@@ -157,9 +178,6 @@ class Config
   @[YAML::Field(converter: Preferences::FamilyConverter)]
   property force_resolve : Socket::Family = Socket::Family::UNSPEC
 
-  # External signature solver server socket (either a path to a UNIX domain socket or "<IP>:<Port>")
-  property signature_server : String? = nil
-
   # Port to listen for connections (overridden by command line argument)
   property port : Int32 = 3000
   # Host to bind (overridden by command line argument)
@@ -174,16 +192,19 @@ class Config
   # Use Innertube's transcripts API instead of timedtext for closed captions
   property use_innertube_for_captions : Bool = false
 
-  # visitor data ID for Google session
-  property visitor_data : String? = nil
-  # poToken for passing bot attestation
-  property po_token : String? = nil
-
   # Invidious companion
   property invidious_companion : Array(CompanionConfig) = [] of CompanionConfig
 
   # Invidious companion API key
   property invidious_companion_key : String = ""
+
+  # Semantic recommendations (local embedding sidecar)
+  property semantic_recommendations_enabled : Bool = false
+  property embedder_url : String = ""
+  property embedder_auth_token : String = ""
+  property embedder_batch_size : Int32 = 32
+  property embedder_job_interval : Int32 = 30     # seconds between sweep cycles
+  property embedder_job_batch_limit : Int32 = 256 # max videos embedded per cycle
 
   # Saved cookies in "name1=value1; name2=value2..." format
   @[YAML::Field(converter: Preferences::StringToCookies)]
@@ -191,6 +212,22 @@ class Config
 
   # Playlist length limit
   property playlist_length_limit : Int32 = 500
+
+  # Disable easy to abuse API endpoints
+  property disable_abusable_api : Bool = false
+
+  property videojs : VideoJSConfig = VideoJSConfig.from_yaml("")
+
+  struct VideoJSConfig
+    include YAML::Serializable
+    include JSON::Serializable
+
+    # This are the default values that VideoJS uses.
+    # See `assets/videojs/video.js/video.js` file
+    # and search for `GOAL_BUFFER_LENGTH` and `MAX_GOAL_BUFFER_LENGTH`
+    property goal_buffer_length : Int32? = 30
+    property max_goal_buffer_length : Int32? = 60
+  end
 
   def disabled?(option)
     case disabled = CONFIG.disable_proxy
@@ -224,14 +261,14 @@ class Config
     {% for ivar in Config.instance_vars %}
         {% env_id = "INVIDIOUS_#{ivar.id.upcase}" %}
 
-        if ENV.has_key?({{env_id}})
-            env_value = ENV.fetch({{env_id}})
+        if ENV.has_key?({{ env_id }})
+            env_value = ENV.fetch({{ env_id }})
             success = false
 
             # Use YAML converter if specified
             {% ann = ivar.annotation(::YAML::Field) %}
             {% if ann && ann[:converter] %}
-                config.{{ivar.id}} = {{ann[:converter]}}.from_yaml(YAML::ParseContext.new, YAML::Nodes.parse(ENV.fetch({{env_id}})).nodes[0])
+                config.{{ ivar.id }} = {{ ann[:converter] }}.from_yaml(YAML::ParseContext.new, YAML::Nodes.parse(ENV.fetch({{ env_id }})).nodes[0])
                 success = true
 
             # Use regular YAML parser otherwise
@@ -239,10 +276,10 @@ class Config
                 {% ivar_types = ivar.type.union? ? ivar.type.union_types : [ivar.type] %}
                 # Sort types to avoid parsing nulls and numbers as strings
                 {% ivar_types = ivar_types.sort_by { |ivar_type| ivar_type == Nil ? 0 : ivar_type == Int32 ? 1 : 2 } %}
-                {{ivar_types}}.each do |ivar_type|
+                {{ ivar_types }}.each do |ivar_type|
                     if !success
                         begin
-                            config.{{ivar.id}} = ivar_type.from_yaml(env_value)
+                            config.{{ ivar.id }} = ivar_type.from_yaml(env_value)
                             success = true
                         rescue
                             # nop
@@ -253,24 +290,20 @@ class Config
 
             # Exit on fail
             if !success
-                puts %(Config.{{ivar.id}} failed to parse #{env_value} as {{ivar.type}})
+                puts %(Config.{{ ivar.id }} failed to parse #{env_value} as {{ ivar.type }})
                 exit(1)
             end
         end
 
         # Warn when any config attribute is set to "CHANGE_ME!!"
-        if config.{{ivar.id}} == "CHANGE_ME!!"
-          puts "Config: The value of '#{ {{ivar.stringify}} }' needs to be changed!!"
+        if config.{{ ivar.id }} == "CHANGE_ME!!"
+          puts "Config: The value of '#{ {{ ivar.stringify }} }' needs to be changed!!"
           exit(1)
         end
     {% end %}
 
     if config.invidious_companion.present?
-      # invidious_companion and signature_server can't work together
-      if config.signature_server
-        puts "Config: You can not run inv_sig_helper and invidious_companion at the same time."
-        exit(1)
-      elsif config.invidious_companion_key.empty?
+      if config.invidious_companion_key.empty?
         puts "Config: Please configure a key if you are using invidious companion."
         exit(1)
       elsif config.invidious_companion_key == "CHANGE_ME!!"
@@ -288,8 +321,6 @@ class Config
           companion.builtin_proxy = true
         end
       end
-    elsif config.signature_server
-      puts("WARNING: inv-sig-helper is deprecated. Please switch to Invidious companion: https://docs.invidious.io/installation/")
     else
       puts("WARNING: Invidious companion is required to view and playback videos. For more information see https://docs.invidious.io/installation/")
     end

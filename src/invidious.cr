@@ -44,11 +44,34 @@ require "./invidious/jsonify/**"
 require "./invidious/*"
 require "./invidious/comments/*"
 require "./invidious/channels/*"
+require "./invidious/playlists/*"
+require "./invidious/feeds/*"
 require "./invidious/user/*"
 require "./invidious/search/*"
 require "./invidious/routes/**"
 require "./invidious/jobs/base_job"
 require "./invidious/jobs/*"
+
+# Show a nice message in case the current Crystal compiler version is unsupoported```
+# encouraging the user compiling Invidious to update it```
+# version.
+{% begin %}
+  # `-Dskip_version_check` compile-time flag, for development purposes
+  # or weird installations that lack the `shard.yml` file when compiling
+  # Invidious.
+  {% if !flag?(:skip_version_check) %}
+    {% if file_exists?("#{__DIR__}/../shard.yml") %}
+      {% shard_yml = read_file("#{__DIR__}/../shard.yml") %}
+      {% crystal_constraint = shard_yml.split('\n').find(&.starts_with?("crystal:")) %}
+      {% minimum_version = crystal_constraint.split('"')[1].split(",").first.split(">=").last.strip %}
+      {% if compare_versions(Crystal::VERSION, minimum_version) < 0 %}
+        {{ raise "Crystal version #{minimum_version} or newer is required to build Invidious. \
+          You currently have Crystal version #{Crystal::VERSION} installed. \
+          We recommend that you install it following the way that the team behind the Crystal compiler itself recommend for your OS, see: https://crystal-lang.org/install/" }}
+      {% end %}
+    {% end %}
+  {% end %}
+{% end %}
 
 # Declare the base namespace for invidious
 module Invidious
@@ -67,28 +90,13 @@ rescue ex
   puts "Check your 'config.yml' database settings or PostgreSQL settings."
   exit(1)
 end
-ARCHIVE_URL = URI.parse("https://archive.org")
-PUBSUB_URL  = URI.parse("https://pubsubhubbub.appspot.com")
-REDDIT_URL  = URI.parse("https://www.reddit.com")
-YT_URL      = URI.parse("https://www.youtube.com")
-HOST_URL    = make_host_url(Kemal.config)
-
-CHARS_SAFE         = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-TEST_IDS           = {"AgbeGFYluEA", "BaW_jenozKc", "a9LDPn-MO4I", "ddFvjfvPnqk", "iqKdEhx-dD4"}
+HOST_URL           = make_host_url(Kemal.config)
 MAX_ITEMS_PER_PAGE = 1500
-
-REQUEST_HEADERS_WHITELIST  = {"accept", "accept-encoding", "cache-control", "content-length", "if-none-match", "range"}
-RESPONSE_HEADERS_BLACKLIST = {"access-control-allow-origin", "alt-svc", "server"}
-HTTP_CHUNK_SIZE            = 10485760 # ~10MB
 
 CURRENT_BRANCH  = {{ "#{`git branch | sed -n '/* /s///p'`.strip}" }}
 CURRENT_COMMIT  = {{ "#{`git rev-list HEAD --max-count=1 --abbrev-commit`.strip}" }}
 CURRENT_VERSION = {{ "#{`git log -1 --format=%ci | awk '{print $1}' | sed s/-/./g`.strip}" }}
-
-# This is used to determine the `?v=` on the end of file URLs (for cache busting). We
-# only need to expire modified assets, so we can use this to find the last commit that changes
-# any assets
-ASSET_COMMIT = {{ "#{`git rev-list HEAD --max-count=1 --abbrev-commit -- assets`.strip}" }}
+CURRENT_TAG     = {{ "#{`git tag --points-at HEAD`.strip}" }}
 
 SOFTWARE = {
   "name"    => "invidious",
@@ -96,7 +104,7 @@ SOFTWARE = {
   "branch"  => "#{CURRENT_BRANCH}",
 }
 
-YT_POOL = YoutubeConnectionPool.new(YT_URL, capacity: CONFIG.pool_size)
+YT_POOL = YoutubeConnectionPool.new(URI.parse("https://www.youtube.com"), capacity: CONFIG.pool_size)
 
 # Image request pool
 
@@ -112,7 +120,7 @@ Kemal.config.extra_options do |parser|
   parser.on("-c THREADS", "--channel-threads=THREADS", "Number of threads for refreshing channels (default: #{CONFIG.channel_threads})") do |number|
     begin
       CONFIG.channel_threads = number.to_i
-    rescue ex
+    rescue
       puts "THREADS must be integer"
       exit
     end
@@ -120,7 +128,7 @@ Kemal.config.extra_options do |parser|
   parser.on("-f THREADS", "--feed-threads=THREADS", "Number of threads for refreshing feeds (default: #{CONFIG.feed_threads})") do |number|
     begin
       CONFIG.feed_threads = number.to_i
-    rescue ex
+    rescue
       puts "THREADS must be integer"
       exit
     end
@@ -170,14 +178,9 @@ Invidious::Database.check_integrity(CONFIG)
   {% puts "\nDone checking player dependencies, now compiling Invidious...\n" %}
 {% end %}
 
-# Misc
-
-DECRYPT_FUNCTION =
-  if sig_helper_address = CONFIG.signature_server.presence
-    IV::DecryptFunction.new(sig_helper_address)
-  else
-    nil
-  end
+# Version the files included in this build, including uncommitted custom assets
+# and the player dependencies resolved above.
+ASSET_COMMIT = {{ run("../scripts/asset_commit.cr") }}
 
 # Start jobs
 
@@ -206,9 +209,24 @@ CONNECTION_CHANNEL   = ::Channel({Bool, ::Channel(PQ::Notification)}).new(32)
 Invidious::Jobs.register Invidious::Jobs::NotificationJob.new(NOTIFICATION_CHANNEL, CONNECTION_CHANNEL, CONFIG.database_url)
 
 Invidious::Jobs.register Invidious::Jobs::ClearExpiredItemsJob.new
+recommendation_catalog_job = Invidious::Jobs::RecommendationCatalogJob.new
+recommendation_catalog_job.cfg = CONFIG.jobs.recommendation_catalog
+Invidious::Jobs.register recommendation_catalog_job
 
-# Disabled: Not needed for single instance setup
-# Invidious::Jobs.register Invidious::Jobs::InstanceListRefreshJob.new
+if CONFIG.refresh_recent_views_enabled
+  Invidious::Jobs.register Invidious::Jobs::RefreshRecentViewsJob.new(
+    PG_DB,
+    interval: CONFIG.refresh_recent_views_interval,
+    batch_size: CONFIG.refresh_recent_views_batch,
+    lookback_hours: CONFIG.refresh_recent_views_lookback_hours,
+  )
+end
+
+Invidious::Jobs.register Invidious::Jobs::InstanceListRefreshJob.new
+
+if CONFIG.semantic_recommendations_enabled && !CONFIG.embedder_url.empty?
+  Invidious::Jobs.register Invidious::Jobs::EmbedVideosJob.new
+end
 
 Invidious::Jobs.start_all
 
@@ -229,27 +247,38 @@ error 404 do |env|
 end
 
 error 500 do |env, exception|
-  error_template(500, exception)
-end
-
-static_headers do |env|
-  env.response.headers.add("Cache-Control", "max-age=2629800")
+  Errors.error_template(500, exception)
 end
 
 # Init Kemal
 
-public_folder "assets"
-
 Kemal.config.powered_by_header = false
 add_handler FilteredCompressHandler.new
 add_handler APIHandler.new
+add_handler DisableAbusableAPIHandler.new
 add_handler AuthHandler.new
 add_handler DenyFrame.new
+
+{% if compare_versions(Crystal::VERSION, "1.17.0-dev") >= 0 %}
+  Kemal.config.serve_static = false
+  add_handler Invidious::HttpServer::StaticAssetsHandler.new("assets", directory_listing: false)
+{% else %}
+  public_folder "assets"
+
+  static_headers do |env|
+    env.response.headers.add("Cache-Control", "max-age=2629800")
+  end
+{% end %}
+
 add_context_storage_type(Array(String))
 add_context_storage_type(Preferences)
 add_context_storage_type(Invidious::User)
 
-Kemal.config.logger = LOGGER
+# Replaces Kemal's own request logger, in the same place: right after the handler
+# that initializes the response and before the one that rescues exceptions, so
+# that failed requests are logged with their final status code.
+Kemal.config.logging = false
+Kemal.config.add_handler LOGGER, 1
 Kemal.config.app_name = "Invidious"
 
 # Use in kemal's production mode.
@@ -259,6 +288,8 @@ Kemal.config.app_name = "Invidious"
 {% end %}
 
 Kemal.run do |config|
+  config.server.not_nil!.max_request_line_size = 16384
+
   if socket_binding = CONFIG.socket_binding
     File.delete?(socket_binding.path)
     # Create a socket and set its desired permissions

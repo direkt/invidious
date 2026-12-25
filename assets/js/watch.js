@@ -11,19 +11,39 @@ function toggle_parent(target) {
     }
 }
 
-function swap_comments(event) {
-    var source = event.target.getAttribute('data-comments');
-
-    if (source === 'youtube') {
-        get_youtube_comments();
-    } else if (source === 'reddit') {
-        get_reddit_comments();
-    }
-}
-
 var continue_button = document.getElementById('continue');
 if (continue_button) {
     continue_button.onclick = continue_autoplay;
+}
+
+var sponsorBlockSegments = [];
+var sponsorBlockReady = false;
+var sponsorBlockInitialized = false;
+var sponsorBlockSkipNotice = document.getElementById('sponsor_block_skip_notice');
+var sponsorBlockSkipNoticeTimeout = null;
+
+function showSponsorBlockSkipNotice(category) {
+    if (!sponsorBlockSkipNotice) {
+        return;
+    }
+
+    var messageTemplate = sponsorBlockSkipNotice.dataset.skipMessage || 'Sponsor segment skipped';
+    var message = messageTemplate;
+
+    if (category) {
+        message += ' (' + category + ')';
+    }
+
+    sponsorBlockSkipNotice.textContent = message;
+    sponsorBlockSkipNotice.classList.add('active');
+
+    if (sponsorBlockSkipNoticeTimeout) {
+        clearTimeout(sponsorBlockSkipNoticeTimeout);
+    }
+
+    sponsorBlockSkipNoticeTimeout = setTimeout(function () {
+        sponsorBlockSkipNotice.classList.remove('active');
+    }, 1800);
 }
 
 function next_video() {
@@ -47,6 +67,149 @@ function continue_autoplay(event) {
         player.on('ended', next_video);
     } else {
         player.off('ended');
+    }
+}
+
+function setupSponsorBlock() {
+    if (sponsorBlockInitialized) {
+        return;
+    }
+
+    sponsorBlockInitialized = true;
+    if (!video_data.sponsor_block) {
+        return;
+    }
+
+    helpers.xhr('GET', '/api/v1/sponsors/' + video_data.id, {retries: 3, entity_name: 'sponsor segments'}, {
+        on200: function (response) {
+            var segments = Array.isArray(response) ? response : response.segments;
+            if (!Array.isArray(segments)) {
+                return;
+            }
+
+            sponsorBlockSegments = [];
+            var allowedCategories = Array.isArray(video_data.sponsor_block_categories)
+                ? video_data.sponsor_block_categories
+                : [];
+
+            segments.forEach(function (segment) {
+                if (!segment || !segment.segment || segment.segment.length < 2) {
+                    return;
+                }
+
+                if (segment.actionType && segment.actionType !== 'skip') {
+                    return;
+                }
+
+                var category = typeof segment.category === 'string' ? segment.category : '';
+                if (allowedCategories.indexOf(category) === -1) {
+                    return;
+                }
+
+                var start = parseFloat(segment.segment[0]);
+                var end = parseFloat(segment.segment[1]);
+                if (!isFinite(start) || !isFinite(end) || start < 0 || end <= start) {
+                    return;
+                }
+
+                sponsorBlockSegments.push({
+                    start: start,
+                    end: end,
+                    category: category
+                });
+            });
+
+            sponsorBlockSegments.sort(function (segmentA, segmentB) {
+                return segmentA.start - segmentB.start;
+            });
+            sponsorBlockReady = true;
+            player.off('timeupdate', sponsorBlockTimeUpdate);
+            player.on('timeupdate', sponsorBlockTimeUpdate);
+            renderSponsorBlockMarkers();
+        },
+        onNon200: function (xhr) {},
+        onError: function (xhr) {},
+        onTimeout: function (xhr) {}
+    });
+}
+
+var sponsorBlockCategoryColors = {
+    sponsor: '#00d400',
+    selfpromo: '#ffff00',
+    interaction: '#cc00ff',
+    intro: '#00ffff',
+    outro: '#0202ed',
+    preview: '#008fd6',
+    music_offtopic: '#ff9900',
+    filler: '#7300ff'
+};
+
+function renderSponsorBlockMarkers() {
+    if (!sponsorBlockReady || sponsorBlockSegments.length === 0) return;
+
+    function draw() {
+        var duration = player.duration();
+        if (!duration || !isFinite(duration) || duration <= 0) return false;
+
+        var holder = document.querySelector('.vjs-progress-holder');
+        if (!holder) return false;
+
+        // Remove any previous markers (e.g. after reload)
+        var previous = holder.querySelectorAll('.iv-sb-marker');
+        for (var i = 0; i < previous.length; i++) previous[i].remove();
+
+        sponsorBlockSegments.forEach(function (segment) {
+            var start = Math.max(0, segment.start);
+            var end = Math.min(duration, segment.end);
+            if (end <= start) return;
+
+            var marker = document.createElement('div');
+            marker.className = 'iv-sb-marker';
+            marker.style.left = ((start / duration) * 100).toFixed(3) + '%';
+            marker.style.width = (((end - start) / duration) * 100).toFixed(3) + '%';
+            marker.style.backgroundColor = sponsorBlockCategoryColors[segment.category] || '#888888';
+            marker.title = segment.category;
+            holder.appendChild(marker);
+        });
+
+        return true;
+    }
+
+    if (!draw()) {
+        var attempts = 0;
+        var handler = function () {
+            attempts++;
+            if (draw() || attempts > 20) {
+                player.off('loadedmetadata', handler);
+                player.off('durationchange', handler);
+            }
+        };
+        player.on('loadedmetadata', handler);
+        player.on('durationchange', handler);
+    }
+}
+
+function sponsorBlockTimeUpdate() {
+    if (!video_data.sponsor_block_auto_skip || !sponsorBlockReady || sponsorBlockSegments.length === 0) {
+        return;
+    }
+
+    var currentTime = player.currentTime();
+    if (currentTime === null || isNaN(currentTime)) {
+        return;
+    }
+
+    for (var i = 0; i < sponsorBlockSegments.length; i++) {
+        var segment = sponsorBlockSegments[i];
+        if (currentTime >= segment.end) {
+            continue;
+        }
+
+        if (currentTime >= segment.start && currentTime < segment.end) {
+            showSponsorBlockSkipNotice(segment.category);
+            player.currentTime(segment.end);
+        }
+        break;
     }
 }
 
@@ -111,55 +274,6 @@ function get_playlist(plid) {
     });
 }
 
-function get_reddit_comments() {
-    var comments = document.getElementById('comments');
-
-    var fallback = comments.innerHTML;
-    comments.innerHTML = spinnerHTML;
-
-    var url = '/api/v1/comments/' + video_data.id +
-        '?source=reddit&format=html' +
-        '&hl=' + video_data.preferences.locale;
-
-    var onNon200 = function (xhr) { comments.innerHTML = fallback; };
-    if (video_data.params.comments[1] === 'youtube')
-        onNon200 = function (xhr) {};
-
-    helpers.xhr('GET', url, {retries: 5, entity_name: ''}, {
-        on200: function (response) {
-            comments.innerHTML = ' \
-            <div> \
-                <h3> \
-                    <a href="javascript:void(0)">[ − ]</a> \
-                    {title} \
-                </h3> \
-                <p> \
-                    <b> \
-                        <a href="javascript:void(0)" data-comments="youtube"> \
-                            {youtubeCommentsText} \
-                        </a> \
-                    </b> \
-                </p> \
-                <b> \
-                    <a rel="noopener noreferrer" target="_blank" href="https://reddit.com{permalink}">{redditPermalinkText}</a> \
-                </b> \
-            </div> \
-            <div>{contentHtml}</div> \
-            <hr>'.supplant({
-                title: response.title,
-                youtubeCommentsText: video_data.youtube_comments_text,
-                redditPermalinkText: video_data.reddit_permalink_text,
-                permalink: response.permalink,
-                contentHtml: response.contentHtml
-            });
-
-            comments.children[0].children[0].children[0].onclick = toggle_comments;
-            comments.children[0].children[1].children[0].onclick = swap_comments;
-        },
-        onNon200: onNon200, // declared above
-    });
-}
-
 if (video_data.play_next) {
     player.on('ended', function () {
         var url = new URL('https://example.com/watch?v=' + video_data.next_video);
@@ -182,16 +296,14 @@ addEventListener('load', function (e) {
     if (video_data.plid)
         get_playlist(video_data.plid);
 
+    setupSponsorBlock();
+    if (!video_data.comments_enabled && video_data.params.comments.includes("youtube")) {
+        return;
+    }
+
     if (video_data.params.comments[0] === 'youtube') {
         get_youtube_comments();
-    } else if (video_data.params.comments[0] === 'reddit') {
-        get_reddit_comments();
     } else if (video_data.params.comments[1] === 'youtube') {
         get_youtube_comments();
-    } else if (video_data.params.comments[1] === 'reddit') {
-        get_reddit_comments();
-    } else {
-        var comments = document.getElementById('comments');
-        comments.innerHTML = '';
     }
 });

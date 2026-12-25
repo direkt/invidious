@@ -1,0 +1,12 @@
+<% content_for "header" do %>
+<title><%= I18n.translate(locale, "Watch later") %> - Invidious</title>
+<% end %>
+
+<div class="h-box">
+    <h2><%= I18n.translate(locale, "Watch later") %></h2>
+</div>
+
+<div id="watch-later-list" class="h-box"
+     data-empty-label="<%= HTML.escape(I18n.translate(locale, "Your watch-later list is empty.")) %>"
+     data-remove-label="<%= HTML.escape(I18n.translate(locale, "Remove")) %>"
+     data-clear-label="<%= HTML.escape(I18n.translate(locale, "Clear all")) %>"></div>

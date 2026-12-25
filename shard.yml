@@ -1,12 +1,18 @@
 name: invidious
-version: 2.20250913.0-dev
+version: 2.20261022.0-dev
 
 authors:
   - Invidious team <contact@invidious.io>
   - Contributors!
 
+targets:
+  invidious:
+    main: src/invidious.cr
+  ameba:
+    main: lib/ameba/bin/ameba.cr
+
 description: |
-   Invidious is an alternative front-end to YouTube 
+   Invidious is an alternative front-end to YouTube
 
 dependencies:
   pg:
@@ -17,7 +23,7 @@ dependencies:
     version: ~> 0.21.0
   kemal:
     github: kemalcr/kemal
-    version: ~> 1.6.0
+    version: ~> 1.9.0
   protodec:
     github: iv-org/protodec
     version: ~> 0.1.5
@@ -31,14 +37,14 @@ dependencies:
 development_dependencies:
   spectator:
     github: icy-arctic-fox/spectator
-    version: ~> 0.10.4
+    version: ~> 0.12.4
   ameba:
     github: crystal-ameba/ameba
-    version: ~> 1.6.1
+    version: ~> 1.7.0
 
-crystal: ">= 1.10.0, < 2.0.0"
+crystal: ">= 1.14.1, < 2.0.0"
 
-license: AGPLv3
+license: AGPL-3.0-only
 
 repository: https://github.com/iv-org/invidious
 homepage: https://invidious.io

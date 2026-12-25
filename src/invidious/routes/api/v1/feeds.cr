@@ -1,6 +1,7 @@
 module Invidious::Routes::API::V1::Feeds
   def self.trending(env)
-    locale = env.get("preferences").as(Preferences).locale
+    preferences = env.get("preferences").as(Preferences)
+    locale = preferences.locale
 
     env.response.content_type = "application/json"
 
@@ -8,9 +9,11 @@ module Invidious::Routes::API::V1::Feeds
     trending_type = env.params.query["type"]?
 
     begin
-      trending, plid = fetch_trending(trending_type, region, locale)
+      trending, _ = Invidious::Feeds::Trending.fetch(trending_type, region, locale)
+      blocked_rules = Invidious::ContentFilters.compile(preferences)
+      trending = Invidious::ContentFilters.filter(trending, blocked_rules)
     rescue ex
-      return error_json(500, ex)
+      return Errors.error_json(500, ex)
     end
 
     videos = JSON.build do |json|
@@ -25,7 +28,8 @@ module Invidious::Routes::API::V1::Feeds
   end
 
   def self.popular(env)
-    locale = env.get("preferences").as(Preferences).locale
+    preferences = env.get("preferences").as(Preferences)
+    locale = preferences.locale
 
     env.response.content_type = "application/json"
 
@@ -34,9 +38,12 @@ module Invidious::Routes::API::V1::Feeds
       haltf env, 403, error_message
     end
 
+    blocked_rules = Invidious::ContentFilters.compile(preferences)
+    popular = Invidious::ContentFilters.filter(popular_videos, blocked_rules)
+
     JSON.build do |json|
       json.array do
-        popular_videos.each do |video|
+        popular.each do |video|
           video.to_json(locale, json)
         end
       end

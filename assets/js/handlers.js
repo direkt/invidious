@@ -20,6 +20,12 @@
                 e.preventDefault();
                 var time = t.getAttribute('data-jump-time');
                 player.currentTime(time);
+                // The player_html5_api element is the Video.JS player ID.
+                document.getElementById('player_html5_api').scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'start'
+                });
+                player.play();
                 break;
             case 'get_youtube_replies':
                 var load_more = t.getAttribute('data-load-more') !== null;
@@ -49,6 +55,12 @@
 
     document.querySelectorAll('[data-onsubmit="return_false"]').forEach(function (el) {
         el.onsubmit = function () { return false; };
+    });
+
+    document.querySelectorAll('[data-onsubmit="confirm"]').forEach(function (el) {
+        el.onsubmit = function () {
+            return window.confirm(el.getAttribute('data-confirm-message'));
+        };
     });
 
     document.querySelectorAll('[data-onclick="mark_watched"]').forEach(function (el) {

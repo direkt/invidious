@@ -8,6 +8,7 @@ class Invidious::Jobs::PullPopularVideosJob < Invidious::Jobs::BaseJob
   def begin
     loop do
       videos = Invidious::Database::ChannelVideos.select_popular_videos
+        .reject { |video| short_form_video?(video) }
         .sort_by!(&.published)
         .reverse!
 

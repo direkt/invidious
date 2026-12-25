@@ -1,0 +1,66 @@
+{
+  "onResponseReceivedEndpoints": [
+    {
+      "appendContinuationItemsAction": {
+        "continuationItems": [
+          {
+            "commentThreadRenderer": {
+              "commentViewModel": {
+                "commentViewModel": {
+                  "commentId": "modern-1",
+                  "commentKey": "key",
+                  "toolbarStateKey": "toolbar"
+                }
+              }
+            }
+          },
+          {
+            "commentFilterContextViewModel": {
+              "text": {
+                "content": "Top is selected"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "frameworkUpdates": {
+    "entityBatchUpdate": {
+      "mutations": [
+        {
+          "payload": {
+            "commentEntityPayload": {
+              "key": "key",
+              "properties": {
+                "content": {
+                  "content": "Modern comment"
+                },
+                "publishedTime": "1 day ago"
+              },
+              "author": {
+                "channelId": "UCexample",
+                "displayName": "Example",
+                "isVerified": false,
+                "isCreator": false,
+                "avatarThumbnailUrl": "https://yt3.ggpht.com/example=s88"
+              },
+              "toolbar": {
+                "likeCountNotliked": "2",
+                "replyCount": "0"
+              }
+            }
+          }
+        },
+        {
+          "entityKey": "toolbar",
+          "payload": {
+            "engagementToolbarStateEntityPayload": {
+              "heartState": "TOOLBAR_HEART_STATE_UNHEARTED"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

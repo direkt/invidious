@@ -1,0 +1,102 @@
+<% content_for "header" do %>
+<meta name="description" content="<%= I18n.translate(locale, "for_you_feed_explanation") %>">
+<title>
+    <% if env.get("preferences").as(Preferences).default_home != "For You" %>
+        <%= I18n.translate(locale, "For You") %> - Invidious
+    <% else %>
+        Invidious
+    <% end %>
+</title>
+<% end %>
+
+<%= rendered "components/feed_menu" %>
+
+<%
+  refresh_query = [] of String
+  refresh_query << "refresh=1"
+  refresh_query << "max_results=#{max_results}" if env.params.query.has_key?("max_results")
+  refresh_query << "debug=1" if env.params.query["debug"]? == "1"
+  refresh_query << "mode=#{feed_mode}" unless feed_mode == "balanced"
+  refresh_url = "/feed/for_you?" + refresh_query.join("&")
+
+  mode_base_query = [] of String
+  mode_base_query << "max_results=#{max_results}" if env.params.query.has_key?("max_results")
+%>
+<section class="for-you-header h-box" aria-labelledby="for-you-heading">
+    <div class="for-you-heading-row">
+        <div>
+            <h1 id="for-you-heading"><%= I18n.translate(locale, "For You") %></h1>
+            <p><%= I18n.translate(locale, "for_you_feed_explanation") %></p>
+        </div>
+        <div class="for-you-toolbar" aria-label="<%= HTML.escape(I18n.translate(locale, "for_you_tools")) %>">
+            <a class="pure-button pure-button-secondary low-profile" href="/recommendation_diagnostics">
+                <i class="icon ion-ios-stats"></i>
+                <%= I18n.translate(locale, "recommendation_diagnostics") %>
+            </a>
+            <a class="pure-button pure-button-secondary low-profile" href="/feed/history">
+                <i class="icon ion-ios-time"></i>
+                <%= I18n.translate(locale, "Watch history") %>
+            </a>
+            <a class="pure-button pure-button-secondary low-profile" href="/clear_recommendation_data">
+                <i class="icon ion-ios-options"></i>
+                <%= I18n.translate(locale, "for_you_manage_data") %>
+            </a>
+            <a class="pure-button pure-button-primary low-profile" id="for_you_refresh" href="<%= refresh_url %>" title="<%= I18n.translate(locale, "for_you_refresh_title") %>">
+                <i class="icon ion-ios-refresh"></i>
+                <%= I18n.translate(locale, "for_you_refresh_label") %>
+            </a>
+        </div>
+    </div>
+
+    <nav class="for-you-mode-switcher" aria-label="<%= HTML.escape(I18n.translate(locale, "for_you_mode_label")) %>">
+        <% {"familiar", "balanced", "explore"}.each do |mode| %>
+            <% mode_query = mode_base_query.dup; mode_query << "mode=#{mode}" unless mode == "balanced" %>
+            <a href="/feed/for_you<%= "?#{mode_query.join("&")}" unless mode_query.empty? %>"<% if feed_mode == mode %> aria-current="page"<% end %>>
+                <%= I18n.translate(locale, "for_you_mode_#{mode}") %>
+            </a>
+        <% end %>
+    </nav>
+</section>
+
+<script id="watched_data" type="application/json">
+<%=
+{
+    "csrf_token" => URI.encode_www_form(env.get?("csrf_token").try &.as(String) || "")
+}.to_pretty_json
+%>
+</script>
+<script src="/js/watched_widget.js"></script>
+
+<% if videos.empty? %>
+    <section class="for-you-empty h-box">
+        <i class="icon ion-ios-compass" aria-hidden="true"></i>
+        <h2><%= I18n.translate(locale, "for_you_empty_heading") %></h2>
+        <p><%= I18n.translate(locale, "for_you_feed_empty") %></p>
+        <a class="pure-button pure-button-primary" href="/feed/subscriptions"><%= I18n.translate(locale, "Subscriptions") %></a>
+    </section>
+<% else %>
+    <div class="pure-g">
+    <% videos.each do |item| %>
+        <%= rendered "components/item" %>
+    <% end %>
+    </div>
+<% end %>
+
+<div id="recommendation_toast" class="recommendation-toast" role="status" aria-live="polite" hidden
+     data-error-message="<%= HTML.escape(I18n.translate(locale, "recommendation_feedback_error")) %>"
+     data-undo-error-message="<%= HTML.escape(I18n.translate(locale, "recommendation_undo_error")) %>">
+    <span id="recommendation_toast_message"></span>
+    <button id="recommendation_undo" type="button"><%= I18n.translate(locale, "Undo") %></button>
+</div>
+
+<script src="/js/watched_indicator.js"></script>
+<script src="/js/for_you_refresh.js?v=<%= ASSET_COMMIT %>"></script>
+<script src="/js/recommendation_feedback.js?v=<%= ASSET_COMMIT %>"></script>
+
+<%=
+  IV::Frontend::Pagination.nav_numeric(locale,
+    base_url: base_url,
+    current_page: page,
+    show_next: (total_count > page.to_i64 * max_results)
+  )
+%>
