@@ -825,8 +825,6 @@ default_user_preferences:
   ##   music_offtopic
   ##   preview
   ##   filler
-  ##   exclusive_access
-  ##   poi_highlight
   ##
   ## Default: ["sponsor", "intro", "outro", "interaction", "selfpromo", "music_offtopic", "preview"]
   ##

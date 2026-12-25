@@ -46,6 +46,19 @@ module Invidious::Routes::Recommendations
 
     previous_action = ""
     case action = env.params.query["action"]?
+    when "visible"
+      ids = (env.params.body["ids"]? || "").split(',')
+      return Errors.error_json(400, "Invalid video IDs.") unless ids.size <= 50 && ids.all? { |id| validate_video_id(id) }
+      if user.preferences.use_watch_history_for_recommendations
+        Invidious::Database::RecommendationImpressions.visible(user.email, ids.uniq)
+      end
+    when "ignore_watch", "use_watch", "less_like", "undo_less"
+      id = env.params.query["id"]?
+      return Errors.error_json(400, "Invalid video id.") unless id && validate_video_id(id)
+      watch = {"ignore_watch", "use_watch"}.includes?(action)
+      enabled = {"ignore_watch", "less_like"}.includes?(action)
+      Invidious::Database::RecommendationFeedback.set_video_preference(user.email, id, watch ? "ignore" : "less", enabled)
+      Invidious::Database::RecommendationCaches.forget_generations(user.email) if watch
     when "record_watch"
       video_id = env.params.query["id"]?
       return Errors.error_json(400, "Missing video id.") if video_id.nil?
@@ -95,7 +108,7 @@ module Invidious::Routes::Recommendations
       return Errors.error_json(400, "Unsupported action #{action}")
     end
 
-    Invidious::Database::RecommendationCaches.delete(user.email) unless action == "record_watch"
+    Invidious::Database::RecommendationCaches.delete(user.email) unless {"visible", "record_watch"}.includes?(action)
 
     if redirect
       env.redirect referer

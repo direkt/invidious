@@ -59,7 +59,9 @@ module Invidious::Database::VideoEmbeddings
     return [] of PendingEmbedding if limit <= 0
     request = <<-SQL
       WITH catalog_text AS (
-        SELECT video_id, TRIM(COALESCE(item->>'title', '') || ' — ' || COALESCE(item->>'author', '')) AS text,
+        SELECT video_id, concat_ws(' — ', TRIM(COALESCE(item->>'title', '') || ' — ' || COALESCE(item->>'author', '')),
+          nullif(item->>'genre', ''), nullif(left(item->>'keywords', 160), ''),
+          nullif(left(regexp_replace(coalesce(item->>'description', item->>'description_html', ''), '<[^>]*>', ' ', 'g'), 320), '')) AS text,
           CASE WHEN EXISTS (SELECT 1 FROM recommendation_seeds rs WHERE rs.video_id = rc.video_id) THEN 30 ELSE 20 END AS priority
         FROM recommendation_candidates rc
         WHERE COALESCE(item->>'title', '') <> ''
@@ -83,11 +85,14 @@ module Invidious::Database::VideoEmbeddings
     pending
   end
 
-  def taste_profiles(email : String, limit = 48) : Array(Invidious::Recommendations::Taste::Profile)
+  def taste_profiles(email : String, limit = Invidious::Database::RecommendationSeeds::MAX_SEEDS) : Array(Invidious::Recommendations::Taste::Profile)
     samples = [] of Invidious::Recommendations::Taste::Sample
     PG_DB.query(<<-SQL, email, limit) do |rs|
       SELECT ve.embedding::text, rs.watched_at, rs.watched_seconds, rs.completion
-      FROM (SELECT * FROM recommendation_seeds WHERE email = $1 ORDER BY watched_at DESC LIMIT $2) rs
+      FROM (SELECT * FROM recommendation_seeds s WHERE s.email = $1 AND NOT EXISTS
+        (SELECT 1 FROM recommendation_feedback f WHERE f.email=s.email AND target_type='video'
+         AND target_id=s.video_id AND action='ignore')
+        ORDER BY watched_at DESC LIMIT $2) rs
       JOIN video_embeddings ve ON ve.video_id = rs.video_id
       ORDER BY rs.watched_at DESC
       SQL
@@ -106,17 +111,20 @@ module Invidious::Database::VideoEmbeddings
     email : String, excluded_ids : Array(String), limit : Int32,
     excluded_channels : Array(String) = [] of String, shorts_threshold : Int32 = 0,
     profiles : Array(Invidious::Recommendations::Taste::Profile) = taste_profiles(email),
+    evergreen : Bool = false,
   ) : Array(SemanticNeighbor)
     return [] of SemanticNeighbor if limit <= 0 || profiles.empty?
     vectors = profiles.map(&.vector.to_json)
     per_profile = (limit + profiles.size - 1) // profiles.size
     result = [] of SemanticNeighbor
-    PG_DB.query(<<-SQL, excluded_ids, excluded_channels, shorts_threshold, vectors, per_profile, Invidious::Recommendations::Taste.scoring_factors(profiles)) do |rs|
+    PG_DB.query(<<-SQL, excluded_ids, excluded_channels, shorts_threshold, vectors, per_profile, Invidious::Recommendations::Taste.scoring_factors(profiles), evergreen) do |rs|
       WITH eligible AS MATERIALIZED (
         SELECT ve.video_id, ve.embedding, rc.ucid
         FROM recommendation_candidates rc JOIN video_embeddings ve ON ve.video_id = rc.video_id
         WHERE rc.ucid ~ '^UC[A-Za-z0-9_-]{22}$'
-          AND rc.published BETWEEN now() - interval '90 days' AND now()
+          AND rc.published BETWEEN now() - (CASE WHEN $7 THEN interval '730 days' ELSE interval '90 days' END) AND now()
+          AND (NOT $7 OR (rc.published < now() - interval '90 days' AND NOT rc.live_now))
+          AND ($3::integer <= 0 OR NOT coalesce((rc.item->>'is_short')::boolean,false))
           AND NOT (rc.ucid = ANY($2)) AND NOT (rc.video_id = ANY($1))
           AND (rc.live_now OR rc.length_seconds > $3)
       ), profiles AS (
@@ -142,15 +150,61 @@ module Invidious::Database::VideoEmbeddings
     [] of SemanticNeighbor
   end
 
-  def compute_similarities(email : String, candidate_ids : Array(String), profiles : Array(Invidious::Recommendations::Taste::Profile) = taste_profiles(email)) : Hash(String, Float64)
+  def calibration(profiles, excluded_channels, threshold)
+    sample = PG_DB.query_all(<<-SQL, excluded_channels, threshold, as: String)
+      SELECT video_id FROM recommendation_candidates
+      WHERE published BETWEEN now() - interval '90 days' AND now()
+        AND NOT (ucid = ANY($1)) AND length_seconds > $2 AND quality = 7
+      ORDER BY hashtext(video_id) LIMIT 256
+      SQL
+    values = compute_similarities("", sample, profiles)
+    Invidious::Recommendations::Taste.calibrate(values.values)
+  end
+
+  # Explicit topic requests fade with a two-week half-life. Require two
+  # distinct abandoned videos near a candidate before inferring disinterest.
+  def topic_penalties(email : String, ids : Array(String), use_history : Bool) : Hash(String, Int32)
+    PG_DB.query_all(<<-SQL, email, ids, use_history, as: {String, Int32}).to_h
+      WITH anchors AS MATERIALIZED (
+        (SELECT target_id AS id, updated AS stamp, true AS explicit FROM recommendation_feedback
+          WHERE email=$1 AND action='less' AND target_type='video' AND updated > now()-interval '90 days'
+          ORDER BY updated DESC LIMIT 24)
+        UNION ALL
+        (SELECT video_id, watched_at, false FROM recommendation_seeds s WHERE $3 AND email=$1
+          AND watched_seconds BETWEEN 1 AND 90 AND completion<0.15
+          AND watched_at BETWEEN now()-interval '30 days' AND now()-interval '1 day'
+          AND NOT EXISTS(SELECT 1 FROM recommendation_feedback WHERE email=$1 AND action='ignore'
+            AND target_type='video' AND target_id=s.video_id)
+          ORDER BY watched_at DESC LIMIT 24)
+      ), matches AS (
+        SELECT c.video_id, a.explicit, a.stamp, 1-(c.embedding <=> seed.embedding) AS sim
+        FROM anchors a JOIN video_embeddings seed ON seed.video_id=a.id
+        CROSS JOIN video_embeddings c WHERE c.video_id=ANY($2)
+      )
+      SELECT video_id, round(coalesce(max(32 * least(1, (sim-0.74)/0.12) *
+          power(0.5, extract(epoch FROM now()-stamp)/1209600.0)) FILTER (WHERE explicit), 0)
+        + CASE WHEN count(*) FILTER (WHERE NOT explicit) >= 2 THEN
+          least(14, sum(6 * power(0.5, extract(epoch FROM now()-stamp)/604800.0)) FILTER (WHERE NOT explicit))
+          ELSE 0 END)::integer
+      FROM matches WHERE sim > 0.74 GROUP BY video_id
+      SQL
+  end
+
+  def compute_similarities(email : String, candidate_ids : Array(String), profiles : Array(Invidious::Recommendations::Taste::Profile) = taste_profiles(email), secondary : Hash(String, Float64)? = nil) : Hash(String, Float64)
     result = Hash(String, Float64).new
     return result if candidate_ids.empty? || profiles.empty?
     PG_DB.query(<<-SQL, candidate_ids, profiles.map(&.vector.to_json), Invidious::Recommendations::Taste.scoring_factors(profiles)) do |rs|
-      SELECT ve.video_id, MAX((1 - (ve.embedding <=> p.v::vector)) * p.factor) AS similarity
+      SELECT ve.video_id, MAX((1 - (ve.embedding <=> p.v::vector)) * p.factor) AS similarity,
+        (array_agg(1 - (ve.embedding <=> p.v::vector) ORDER BY ve.embedding <=> p.v::vector))[2] AS second_match
       FROM video_embeddings ve CROSS JOIN unnest($2::text[], $3::double precision[]) AS p(v, factor)
       WHERE ve.video_id = ANY($1) GROUP BY ve.video_id
       SQL
-      rs.each { result[rs.read(String)] = rs.read(Float64) }
+      rs.each do
+        id = rs.read(String)
+        result[id] = rs.read(Float64)
+        second = rs.read(Float64?)
+        secondary[id] = second if secondary && second
+      end
     end
     result
   rescue ex

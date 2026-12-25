@@ -1,26 +1,23 @@
+require "./recommendations/*"
+
 module Invidious::Recommendations
   extend self
 
-  CACHE_TTL                           = 15.minutes
-  MAX_VIDEO_AGE                       = 90.days
-  SNAPSHOT_TTL                        = 7.days
-  SNAPSHOT_REFRESH_BATCH              =    4
-  MAX_CACHE_ITEMS                     =  400
-  MAX_CANDIDATES                      = 1200
-  MAX_HISTORY_SEEDS                   =   48
-  RELATED_PER_SEED                    =   15
-  PER_CHANNEL_LIMIT                   =    1
-  PER_SEED_LIMIT                      =    3
-  DISCOVERY_QUERY_LIMIT               =    5
-  DISCOVERY_RESULTS_PER_QUERY         =    6
-  DISCOVERY_TRENDING_RESULTS_PER_TYPE =    8
-  DISCOVERY_POPULAR_QUERY_LIMIT       =    4
-  DISCOVERY_POPULAR_RESULTS_PER_QUERY =    8
-  SEMANTIC_DISCOVERY_PERCENT          =   70
-  FEEDBACK_BOOST                      =   35
-  FEEDBACK_DEMOTION                   =  -28
-  DISCOVERY_TRENDING_TYPES            = %w[gaming sports podcasts livestreams]
-  YOUTUBE_POPULAR_QUERIES             = %w[
+  CACHE_TTL                     = 15.minutes
+  MAX_VIDEO_AGE                 = 90.days
+  EVERGREEN_AGE                 = 730.days
+  SNAPSHOT_TTL                  = 7.days
+  SNAPSHOT_REFRESH_BATCH        =    4
+  MAX_CACHE_ITEMS               =  400
+  MAX_CANDIDATES                = 1200
+  MAX_HISTORY_SEEDS             =   48
+  RELATED_PER_SEED              =   15
+  DISCOVERY_QUERY_LIMIT         =    8
+  DISCOVERY_POPULAR_QUERY_LIMIT =    4
+  FEEDBACK_BOOST                =   35
+  FEEDBACK_DEMOTION             =  -28
+  DISCOVERY_TRENDING_TYPES      = %w[gaming sports podcasts livestreams]
+  YOUTUBE_POPULAR_QUERIES       = %w[
     music gaming sports comedy technology science film travel food education documentary news
   ]
   DISCOVERY_STOP_WORDS = %w[
@@ -69,6 +66,7 @@ module Invidious::Recommendations
     property seed_video_id : String?
     property seed_title : String?
     property score_breakdown : Invidious::Recommendations::ScoreBreakdown
+    property evergreen : Bool = false
     property primary_seed_weight : Int32 = 0
 
     def initialize(
@@ -88,10 +86,7 @@ module Invidious::Recommendations
 
   def record_watch(user : Invidious::User, video : ::Video, preferences : ::Preferences, watched_seconds : Int32 = 0)
     return unless preferences.use_watch_history_for_recommendations
-
-    snapshot = video.related_videos.first(RELATED_PER_SEED).compact_map do |related_video|
-      recommendation_from_related_video(related_video, metadata_source: "stored_related")
-    end
+    return if Invidious::Database::RecommendationFeedback.ignored?(user.email, video.id)
 
     keywords = extract_seed_keywords(video)
 
@@ -106,9 +101,13 @@ module Invidious::Recommendations
       video.length_seconds > 0 ? watched_seconds.to_f / video.length_seconds : 0.0
     )
 
+    return if Invidious::Database::VideoRecommendations.fresh?(video.id)
+    snapshot = video.related_videos.first(RELATED_PER_SEED).compact_map do |related_video|
+      recommendation_from_related_video(related_video, metadata_source: "stored_related")
+    end
     Invidious::Database::VideoRecommendations.upsert(video.id, snapshot)
   rescue ex
-    LOGGER.warn("recommendations.record_watch failed for #{user.email}: #{ex.message}")
+    LOGGER.warn("recommendations.record_watch failed (#{ex.class})")
   end
 
   private def schedule_snapshot_refresh(
@@ -169,52 +168,80 @@ module Invidious::Recommendations
                                 expose_debug : Bool, force_refresh : Bool, feed_mode : String, generation : String?)
     limit = max_results.clamp(0, MAX_ITEMS_PER_PAGE)
     maybe_prune_orphans
-    seeds = user.preferences.use_watch_history_for_recommendations ? Invidious::Database::RecommendationSeeds.select_recent(user.email, MAX_HISTORY_SEEDS) : [] of Invidious::Database::RecommendationSeedRecord
     feedback = Invidious::Database::RecommendationFeedback.select(user.email)
-    fingerprint = cache_fingerprint(user, seeds, feedback, feed_mode)
+    fingerprint = cache_fingerprint(user, feedback, feed_mode)
     cached = generation && !force_refresh ? Invidious::Database::RecommendationCaches.select_generation(user.email, generation, feed_mode, limit) : nil
+    pinned = !cached.nil?
     cached ||= Invidious::Database::RecommendationCaches.select(user.email, feed_mode)
-    pinned = !force_refresh && generation && cached && cached.generation == generation
     continuation = page > 1 && cached && !force_refresh && (Time.utc - cached.updated) < 1.day
-    fresh = cached && !force_refresh && cached.page_size == limit &&
+    fresh = cached && !cached.items.empty? && !force_refresh && cached.page_size == limit &&
             (pinned || continuation || (cached.fingerprint == fingerprint && (Time.utc - cached.updated) < CACHE_TTL))
 
-    unless fresh
+    if fresh
+      items = cached.not_nil!.items
+      generation = cached.not_nil!.generation
+    else
+      seeds = user.preferences.use_watch_history_for_recommendations ? Invidious::Database::RecommendationSeeds.select_recent(user.email, MAX_HISTORY_SEEDS) : [] of Invidious::Database::RecommendationSeedRecord
       seen = Invidious::Database::RecommendationImpressions.select_recent(user.email)
-      # Build the generation once. Page 2 never enlarges and reranks page 1.
-      items = build_items(user, seeds, feedback, MAX_CACHE_ITEMS,
+      # A fresh generation already contains ranked, unseen pages. Reuse them
+      # only while the signals and first-page source mix are still current.
+      ready = if force_refresh && cached && cached.fingerprint == fingerprint && cached.page_size == limit &&
+                 Time.utc - cached.updated < CACHE_TTL && seeds.none? { |seed| seed.watched_at >= cached.updated }
+                ready_pages(cached.items, seen, user, feedback, feed_mode, limit)
+              end
+      seeds.reject! { |seed| Taste.abandoned?(seed.watched_at, seed.watched_seconds, seed.completion) }
+      items = ready || build_items(user, seeds, feedback, MAX_CACHE_ITEMS,
         previously_seen: seen, jitter_nonce: force_refresh ? Random::Secure.hex(8) : nil,
-        force_snapshot_refresh: force_refresh, feed_mode: feed_mode, page_size: {limit, 1}.max)
-      Invidious::Database::RecommendationCaches.upsert(user.email, fingerprint, items, feed_mode, limit)
-      cached = Invidious::Database::RecommendationCaches.select(user.email, feed_mode)
+        feed_mode: feed_mode, page_size: {limit, 1}.max)
+      generation = Invidious::Database::RecommendationCaches.upsert(user.email, fingerprint, items, feed_mode, limit)
     end
-    entry = cached.not_nil!
     # Filter after slicing so changing a preference/feedback does not move an
     # already displayed video across page boundaries in a saved generation.
-    page_items = paginate_items(entry.items, page, limit)
+    page_items = paginate_items(items, page, limit)
     filter_eligible!(page_items, user, feedback)
     page_items.map! do |item|
       item.expose_debug = expose_debug
       item
     end
     Invidious::Database::RecommendationImpressions.record(user.email, page_items.map(&.id))
-    {page_items, entry.items.size, entry.generation}
+    {page_items, items.size, generation.not_nil!}
+  end
+
+  private def ready_pages(items, seen, user, feedback, mode, limit)
+    return if limit <= 0 || items.size < 2 * limit
+    # Only reuse complete pre-ranked pages, never a partial page with holes
+    # caused by a block, watch or impression in another mode.
+    remaining = [] of Invidious::Recommendations::Video
+    items.each_slice(limit) do |page|
+      shown = page.count { |item| seen.includes?(item.id) }
+      return if shown > 0 && shown < page.size
+      remaining.concat(page) if shown == 0
+    end
+    return if remaining.size < 2 * limit || remaining.size == items.size
+    size = remaining.size
+    filter_eligible!(remaining, user, feedback)
+    return if remaining.size != size
+    expected = page_targets(limit, mode)
+    first = remaining.first(limit).map { |item| shelf(Candidate.new(item, item.source)) }.tally
+    return unless expected.all? { |kind, amount| first.fetch(kind, 0) == amount }
+    remaining
   end
 
   def filter_eligible!(items : Array(Invidious::Recommendations::Video), user : Invidious::User,
                        feedback : Array(Invidious::Database::RecommendationFeedbackRecord))
     subscribed = user.subscriptions.to_set
     watched = user.watched.to_set
-    watched.concat(Invidious::Database::RecommendationSeeds.select_ids(user.email))
-    hidden = feedback.select { |f| f.action == "hide" && f.target_type == "video" }.map(&.target_id).to_set
+    watched.concat(Invidious::Database::RecommendationSeeds.select_ids(user.email)) if user.preferences.use_watch_history_for_recommendations
+    ignored = feedback.select { |f| f.action == "ignore" && f.target_type == "video" }.map(&.target_id).to_set
+    hidden = feedback.select { |f| f.target_type == "video" && (f.action == "hide" || (f.action == "less" && Time.utc - f.updated < 14.days)) }.map(&.target_id).to_set
     blocked = feedback.select { |f| f.action == "block" && f.target_type == "channel" }.map(&.target_id).to_set
     rules = Invidious::ContentFilters.compile(user.preferences)
     items.reject! do |item|
       history_disabled = !user.preferences.use_watch_history_for_recommendations &&
                          ({"history", "semantic"}.includes?(item.source) || (item.source == "explore_search" && !item.seed_video_id.to_s.empty?))
-      history_disabled || !valid_channel_id?(item.ucid) || subscribed.includes?(item.ucid) || blocked.includes?(item.ucid) ||
-        watched.includes?(item.id) || hidden.includes?(item.id) || !within_feed_age_limit?(item.published_time) ||
-        short_form_video?(item, user.preferences.shorts_threshold) || Invidious::ContentFilters.blocked?(item, rules)
+      history_disabled || ignored.includes?(item.seed_video_id.to_s) || !valid_channel_id?(item.ucid) || subscribed.includes?(item.ucid) || blocked.includes?(item.ucid) ||
+        watched.includes?(item.id) || hidden.includes?(item.id) || !eligible_age?(item, item.source) ||
+        short?(item, user.preferences.shorts_threshold) || Invidious::ContentFilters.blocked?(item, rules)
     end
   end
 
@@ -254,14 +281,15 @@ module Invidious::Recommendations
     count_needed : Int32,
     previously_seen : Set(String) = Set(String).new,
     jitter_nonce : String? = nil,
-    force_snapshot_refresh : Bool = false,
     feed_mode : String = "balanced",
     page_size : Int32 = 40,
   ) : Array(Invidious::Recommendations::Video)
     blocked_rules = Invidious::ContentFilters.compile(user.preferences)
     watched_lookup = Hash(String, Bool).new(false)
     user.watched.each { |video_id| watched_lookup[video_id] = true }
-    Invidious::Database::RecommendationSeeds.select_ids(user.email).each { |video_id| watched_lookup[video_id] = true }
+    if user.preferences.use_watch_history_for_recommendations
+      Invidious::Database::RecommendationSeeds.select_ids(user.email).each { |video_id| watched_lookup[video_id] = true }
+    end
     # Exclude only pages actually served within the cooldown, not unseen cached pages.
     previously_seen.each { |video_id| watched_lookup[video_id] = true }
 
@@ -274,6 +302,8 @@ module Invidious::Recommendations
       case {entry.action, entry.target_type}
       when {"hide", "video"}
         hidden_videos[entry.target_id] = true
+      when {"less", "video"}
+        hidden_videos[entry.target_id] = true if Time.utc - entry.updated < 14.days
       when {"boost", "channel"}
         boosted_channels[entry.target_id] = true
       when {"demote", "channel"}
@@ -287,52 +317,47 @@ module Invidious::Recommendations
     user.subscriptions.each { |ucid| subscribed_lookup[ucid] = true }
     blocked_channels.each_key { |ucid| subscribed_lookup[ucid] = true }
 
-    desired_candidates = (count_needed * 3).clamp(30, MAX_CANDIDATES)
-    discovery_target = discovery_pool_target(count_needed, feed_mode)
-    refresh_snapshots_synchronously(seeds, user.preferences) if force_snapshot_refresh
+    hidden_videos.each_key { |id| watched_lookup[id] = true }
     candidates = collect_history_candidates(user, seeds, watched_lookup, subscribed_lookup)
-
     apply_feedback!(candidates, hidden_videos, boosted_channels, demoted_channels)
-    cap_candidate_pool!(candidates, history_pool_limit(discovery_target))
-    append_discovery_candidates!(
-      candidates,
-      user,
-      seeds,
-      discovery_target,
-      watched_lookup,
-      hidden_videos,
-      boosted_channels,
-      demoted_channels,
-      subscribed_lookup
-    )
-    append_popular_fallbacks!(candidates, desired_candidates, watched_lookup, hidden_videos, boosted_channels, demoted_channels, subscribed_lookup)
-
-    if CONFIG.semantic_recommendations_enabled && user.preferences.use_watch_history_for_recommendations
-      apply_semantic_affinity!(candidates, user.email)
+    cap_candidate_pool!(candidates, history_pool_limit(640))
+    embeddings = Invidious::Database::VideoEmbeddings
+    personalize = CONFIG.semantic_recommendations_enabled && user.preferences.use_watch_history_for_recommendations
+    profiles = personalize ? embeddings.taste_profiles(user.email) : [] of Taste::Profile
+    unless profiles.empty?
+      append_semantic!(candidates, user, profiles, watched_lookup, subscribed_lookup)
     end
+    append_catalog!(candidates, user, seeds, watched_lookup, subscribed_lookup, boosted_channels)
+    append_regional!(candidates, user, watched_lookup, subscribed_lookup)
+    if CONFIG.popular_enabled
+      popular_videos.each do |video|
+        break if candidates.size >= MAX_CANDIDATES
+        next if candidates.has_key?(video.id) || watched_lookup[video.id] || subscribed_lookup[video.ucid]
+        item = recommendation_from_channel_video(video, "popular")
+        candidates[item.id] = Candidate.new(item, "popular")
+      end
+    end
+    candidates.reject! do |_, candidate|
+      item = candidate.item
+      !eligible_age?(item, candidate.source) || !valid_channel_id?(item.ucid) ||
+        subscribed_lookup[item.ucid] || short?(item, user.preferences.shorts_threshold) ||
+        Invidious::ContentFilters.blocked?(item, blocked_rules)
+    end
+    apply_feedback!(candidates, hidden_videos, boosted_channels, demoted_channels)
+    score_candidates!(candidates, user, profiles, subscribed_lookup.keys, feedback, feed_mode)
     apply_jitter!(candidates, user.email, jitter_nonce)
-
     ranked = candidates.values.sort_by! do |candidate|
       {candidate.score, candidate.item.published_unix || 0_i64, candidate.item.id}
     end
     ranked.reverse!
-    ranked.reject! { |candidate| !within_feed_age_limit?(candidate.item.published_time) }
-    ranked.reject! { |candidate| !valid_channel_id?(candidate.item.ucid) || subscribed_lookup[candidate.item.ucid] }
-    ranked.reject! { |candidate| short_form_video?(candidate.item, user.preferences.shorts_threshold) }
-
-    if blocked_rules.active?
-      ranked.reject! { |candidate| Invidious::ContentFilters.blocked?(candidate.item, blocked_rules) }
-    end
-
-    diversified = diversify(ranked, desired_candidates)
-    mixed = mix_pages(diversified, page_size, subscribed_lookup, feed_mode)
+    mixed = mix_pages(ranked, page_size, subscribed_lookup, feed_mode, count_needed)
 
     mixed.first(count_needed).map do |candidate|
       item = candidate.item
       item.reason_text = recommendation_reason(candidate, user.preferences.locale)
       item.source = candidate.source
       item.seed_video_id = candidate.seed_video_id
-      item.seed_title = candidate.seed_title
+      item.seed_title = candidate.seed_title if {"history", "explore_search"}.includes?(candidate.source)
       item.score_breakdown = candidate.score_breakdown
       item
     end
@@ -354,6 +379,8 @@ module Invidious::Recommendations
 
     schedule_snapshot_refresh(seeds, snapshot_lookup, user.preferences)
 
+    ids = snapshot_lookup.values.flat_map { |s| s.recommendations.first(RELATED_PER_SEED).map(&.id) }.uniq!
+    canonical = Invidious::Database::RecommendationCandidates.select(ids).to_h { |item| {item.id, item} }
     seeds.each do |seed|
       snapshot = snapshot_lookup[seed.video_id]?
       next unless snapshot
@@ -363,11 +390,11 @@ module Invidious::Recommendations
       locale_bonus = (seed.locale && seed.locale == user.preferences.locale) ? 8 : 0
       region_bonus = (seed.region && seed.region == user.preferences.region) ? 8 : 0
 
-      Invidious::Database::RecommendationCandidates.repair(snapshot.recommendations.first(RELATED_PER_SEED)).each_with_index do |item, related_index|
+      Invidious::Database::RecommendationCandidates.repair(snapshot.recommendations.first(RELATED_PER_SEED), canonical).each_with_index do |item, related_index|
         next if watched_lookup[item.id]
         next if !valid_channel_id?(item.ucid) || subscribed_lookup[item.ucid]
         next unless within_feed_age_limit?(item.published_time)
-        next if short_form_video?(item, user.preferences.shorts_threshold)
+        next if short?(item, user.preferences.shorts_threshold)
 
         existing = candidates[item.id]?
         candidate = existing || Candidate.new(item, "history", seed.video_id, seed.video_title)
@@ -376,8 +403,8 @@ module Invidious::Recommendations
         slot_boost = {20 - related_index, 1}.max
         seed_weight = base_seed_score + slot_boost
 
-        candidate.score_breakdown.cooccurrence += occurrence_boost
-        candidate.score_breakdown.seed_recency += seed_weight
+        candidate.score_breakdown.cooccurrence = {candidate.score_breakdown.cooccurrence + occurrence_boost, 60}.min
+        candidate.score_breakdown.seed_recency = {candidate.score_breakdown.seed_recency, seed_weight}.max
         candidate.score_breakdown.freshness = {candidate.score_breakdown.freshness, freshness_score(item)}.max
         candidate.score_breakdown.locale_match = {candidate.score_breakdown.locale_match, locale_bonus}.max
         candidate.score_breakdown.region_match = {candidate.score_breakdown.region_match, region_bonus}.max
@@ -395,329 +422,61 @@ module Invidious::Recommendations
     candidates
   end
 
-  private def append_discovery_candidates!(
-    candidates : Hash(String, Candidate),
-    user : Invidious::User,
-    seeds : Array(Invidious::Database::RecommendationSeedRecord),
-    discovery_target : Int32,
-    watched_lookup : Hash(String, Bool),
-    hidden_videos : Hash(String, Bool),
-    boosted_channels : Hash(String, Bool),
-    demoted_channels : Hash(String, Bool),
-    subscribed_lookup : Hash(String, Bool),
-  )
-    return if discovery_target <= 0
-
-    semantic_budget = (discovery_target * SEMANTIC_DISCOVERY_PERCENT) // 100
-    semantic_budget = 1 if discovery_target > 0 && semantic_budget < 1
-    added = append_semantic_discovery_candidates!(
-      candidates,
-      user,
-      semantic_budget,
-      watched_lookup,
-      hidden_videos,
-      boosted_channels,
-      demoted_channels,
-      subscribed_lookup
-    )
-
-    remaining = discovery_target - added
-    return if remaining <= 0
-
-    popular_budget = {remaining, youtube_popular_slots_target(discovery_target)}.min
-    added += append_youtube_popular_discovery!(
-      candidates,
-      user,
-      popular_budget,
-      watched_lookup,
-      hidden_videos,
-      boosted_channels,
-      demoted_channels,
-      subscribed_lookup
-    )
-
-    remaining = discovery_target - added
-    return if remaining <= 0
-
-    trending_budget = {remaining, trending_slots_target(discovery_target)}.min
-    added += append_trending_discovery!(
-      candidates,
-      user,
-      trending_budget,
-      watched_lookup,
-      hidden_videos,
-      boosted_channels,
-      demoted_channels,
-      subscribed_lookup
-    )
-
-    remaining = discovery_target - added
-    return if remaining <= 0
-
-    append_search_discovery!(
-      candidates,
-      user,
-      seeds,
-      remaining,
-      watched_lookup,
-      hidden_videos,
-      boosted_channels,
-      demoted_channels,
-      subscribed_lookup
-    )
-  end
-
-  private def append_semantic_discovery_candidates!(
-    candidates : Hash(String, Candidate),
-    user : Invidious::User,
-    discovery_target : Int32,
-    watched_lookup : Hash(String, Bool),
-    hidden_videos : Hash(String, Bool),
-    boosted_channels : Hash(String, Bool),
-    demoted_channels : Hash(String, Bool),
-    subscribed_lookup : Hash(String, Bool),
-  ) : Int32
-    return 0 unless CONFIG.semantic_recommendations_enabled
-    return 0 unless user.preferences.use_watch_history_for_recommendations
-    return 0 if discovery_target <= 0
-
-    excluded_ids = candidates.keys
-    excluded_ids.concat(watched_lookup.keys)
-    excluded_ids.concat(hidden_videos.keys)
-    neighbors = Invidious::Database::VideoEmbeddings.select_nearest(
-      user.email,
-      excluded_ids.uniq,
-      discovery_target * 3,
-      (subscribed_lookup.keys + candidates.values.map(&.item.ucid)).uniq,
-      user.preferences.shorts_threshold
-    )
-    return 0 if neighbors.empty?
-
-    videos = Invidious::Database::RecommendationCandidates.select(neighbors.map(&.video_id))
-    video_lookup = videos.to_h { |video| {video.id, video} }
-    added = 0
-
-    neighbors.each do |neighbor|
-      break if added >= discovery_target || candidates.size >= MAX_CANDIDATES
-      video = video_lookup[neighbor.video_id]?
-      next unless video
-      next if watched_lookup[video.id] || hidden_videos[video.id] || candidates.has_key?(video.id)
-      next if subscribed_lookup[video.ucid]
-      next if short_form_video?(video, user.preferences.shorts_threshold)
-
-      item = video
-      item.metadata_source = "semantic_index"
-      candidate = Candidate.new(item, "semantic", nil, "interest:#{neighbor.profile}")
-      candidate.score_breakdown.semantic_affinity = {(neighbor.similarity * SEMANTIC_AFFINITY_WEIGHT).round.to_i32, 0}.max
-      candidate.score_breakdown.freshness = freshness_score(item)
-      candidate.score_breakdown.popularity = popularity_score(item)
-      candidate = apply_channel_feedback(candidate, boosted_channels, demoted_channels)
-      candidates[item.id] = candidate
-      added += 1
-    end
-
-    added
-  rescue ex
-    LOGGER.warn("recommendations.semantic_discovery failed for #{user.email}: #{ex.message}")
-    0
-  end
-
-  private def append_youtube_popular_discovery!(
-    candidates : Hash(String, Candidate),
-    user : Invidious::User,
-    discovery_target : Int32,
-    watched_lookup : Hash(String, Bool),
-    hidden_videos : Hash(String, Bool),
-    boosted_channels : Hash(String, Bool),
-    demoted_channels : Hash(String, Bool),
-    subscribed_lookup : Hash(String, Bool),
-  ) : Int32
-    return 0 if discovery_target <= 0
-
-    search_filters = Invidious::Search::Filters.new(
-      type: Invidious::Search::Filters::Type::Video,
-      date: Invidious::Search::Filters::Date::Week,
-      sort: Invidious::Search::Filters::Sort::Views,
-    )
-    search_params = search_filters.to_yt_params(page: 1)
-    client_config = YoutubeAPI::ClientConfig.new(region: user.preferences.region || "US")
-    added = 0
-
-    youtube_popular_queries(user.email).each_with_index do |query, query_index|
-      break if added >= discovery_target || candidates.size >= MAX_CANDIDATES
-
-      begin
-        initial_data = YoutubeAPI.search(query, search_params, client_config: client_config)
-        items, _ = extract_items(initial_data)
-        Invidious::Database::RecommendationCandidates.upsert(extract_search_videos(items).map { |item| recommendation_from_search_video(item, "discovery_catalog") })
-      rescue ex
-        LOGGER.warn("recommendations.youtube_popular_discovery failed for #{user.email} query=#{query}: #{ex.message}")
-        next
-      end
-
-      query_added = 0
-      extract_search_videos(items).each_with_index do |item, index|
-        break if added >= discovery_target || candidates.size >= MAX_CANDIDATES
-        break if query_added >= DISCOVERY_POPULAR_RESULTS_PER_QUERY
-        next if short_form_video?(item, user.preferences.shorts_threshold)
-        next if watched_lookup[item.id] || hidden_videos[item.id] || candidates.has_key?(item.id)
-        next if !valid_channel_id?(item.ucid) || subscribed_lookup[item.ucid]
-
-        recommendation = recommendation_from_search_video(item, metadata_source: "youtube_popular")
-        candidate = Candidate.new(recommendation, "youtube_popular", nil, query)
-        candidate.score_breakdown.fallback_boost = {30 - query_index * 2 - index, 12}.max
-        candidate.score_breakdown.freshness = freshness_score(recommendation)
-        candidate.score_breakdown.popularity = popularity_score(recommendation)
-        candidate.score_breakdown.region_match = 10
-        candidate = apply_channel_feedback(candidate, boosted_channels, demoted_channels)
-        candidates[recommendation.id] = candidate
-        added += 1
-        query_added += 1
-      end
-    end
-
-    added
-  end
-
-  private def append_trending_discovery!(
-    candidates : Hash(String, Candidate),
-    user : Invidious::User,
-    discovery_target : Int32,
-    watched_lookup : Hash(String, Bool),
-    hidden_videos : Hash(String, Bool),
-    boosted_channels : Hash(String, Bool),
-    demoted_channels : Hash(String, Bool),
-    subscribed_lookup : Hash(String, Bool),
-  ) : Int32
-    return 0 if discovery_target <= 0
-
-    added = 0
-
-    DISCOVERY_TRENDING_TYPES.each_with_index do |trending_type, type_index|
-      break if added >= discovery_target || candidates.size >= MAX_CANDIDATES
-
-      begin
-        trending, _ = Invidious::Feeds::Trending.fetch(trending_type, user.preferences.region, user.preferences.locale)
-        Invidious::Database::RecommendationCandidates.upsert(trending.select(SearchVideo).map { |item| recommendation_from_search_video(item, "trending_catalog") })
-      rescue ex
-        LOGGER.warn("recommendations.trending_discovery failed for #{user.email} type=#{trending_type}: #{ex.message}")
-        next
-      end
-
-      type_added = 0
-      trending.each_with_index do |item, index|
-        break if added >= discovery_target || candidates.size >= MAX_CANDIDATES
-        break if type_added >= DISCOVERY_TRENDING_RESULTS_PER_TYPE
-        next unless item.is_a?(SearchVideo)
-        next if short_form_video?(item, user.preferences.shorts_threshold)
-        next if watched_lookup[item.id] || hidden_videos[item.id] || candidates.has_key?(item.id)
-        next if !valid_channel_id?(item.ucid) || subscribed_lookup[item.ucid]
-
-        recommendation = recommendation_from_search_video(item, metadata_source: "youtube_trending")
-        candidate = Candidate.new(recommendation, "trending")
-        candidate.score_breakdown.fallback_boost = {28 - index - type_index * 2, 10}.max
-        candidate.score_breakdown.freshness = freshness_score(recommendation)
-        candidate.score_breakdown.popularity = popularity_score(recommendation)
-        candidate.score_breakdown.region_match = 12
-        candidate = apply_channel_feedback(candidate, boosted_channels, demoted_channels)
-        candidates[recommendation.id] = candidate
-        added += 1
-        type_added += 1
-      end
-    end
-
-    added
-  end
-
-  private def append_search_discovery!(
-    candidates : Hash(String, Candidate),
-    user : Invidious::User,
-    seeds : Array(Invidious::Database::RecommendationSeedRecord),
-    discovery_target : Int32,
-    watched_lookup : Hash(String, Bool),
-    hidden_videos : Hash(String, Bool),
-    boosted_channels : Hash(String, Bool),
-    demoted_channels : Hash(String, Bool),
-    subscribed_lookup : Hash(String, Bool),
-  )
-    return if discovery_target <= 0
-
-    queries = discovery_queries(seeds)
-    if queries.size < DISCOVERY_QUERY_LIMIT
-      queries = merge_unique_queries(queries, subscription_discovery_queries(user, DISCOVERY_QUERY_LIMIT - queries.size))
-    end
-    return if queries.empty?
-
-    search_filters = Invidious::Search::Filters.new(
-      type: Invidious::Search::Filters::Type::Video,
-      date: Invidious::Search::Filters::Date::Week,
-      sort: Invidious::Search::Filters::Sort::Views,
-    )
-    search_params = search_filters.to_yt_params(page: 1)
-    client_config = YoutubeAPI::ClientConfig.new(region: user.preferences.region || "US")
-
-    added = 0
-
-    queries.each do |query_seed|
-      break if added >= discovery_target || candidates.size >= MAX_CANDIDATES
-
-      begin
-        initial_data = YoutubeAPI.search(query_seed[:query], search_params, client_config: client_config)
-        items, _ = extract_items(initial_data)
-        Invidious::Database::RecommendationCandidates.upsert(extract_search_videos(items).map { |item| recommendation_from_search_video(item, "discovery_catalog") })
-      rescue ex
-        LOGGER.warn("recommendations.search_discovery failed for #{user.email} query=#{query_seed[:query]}: #{ex.message}")
-        next
-      end
-
-      query_added = 0
-      extract_search_videos(items).each_with_index do |item, index|
-        break if added >= discovery_target || candidates.size >= MAX_CANDIDATES
-        break if query_added >= DISCOVERY_RESULTS_PER_QUERY
-        next if short_form_video?(item, user.preferences.shorts_threshold)
-        next if watched_lookup[item.id] || hidden_videos[item.id] || candidates.has_key?(item.id)
-        next if !valid_channel_id?(item.ucid) || subscribed_lookup[item.ucid]
-
-        recommendation = recommendation_from_search_video(item, metadata_source: "youtube_search")
-        candidate = Candidate.new(recommendation, "explore_search", query_seed[:seed_video_id], query_seed[:seed_title])
-        candidate.score_breakdown.seed_recency = {30 - query_seed[:seed_index] * 5, 10}.max
-        candidate.score_breakdown.fallback_boost = {24 - index * 2, 8}.max
-        candidate.score_breakdown.freshness = freshness_score(recommendation)
-        candidate.score_breakdown.popularity = popularity_score(recommendation)
-        candidate.score_breakdown.region_match = 8
-        candidate.primary_seed_weight = candidate.score_breakdown.seed_recency
-        candidate = apply_channel_feedback(candidate, boosted_channels, demoted_channels)
-        candidates[recommendation.id] = candidate
-        added += 1
-        query_added += 1
+  private def append_semantic!(candidates, user, profiles, excluded, blocked)
+    catalog = Invidious::Database::RecommendationCandidates
+    embeddings = Invidious::Database::VideoEmbeddings
+    channels = (blocked.keys + candidates.values.map(&.item.ucid)).uniq
+    {false, true}.each do |older|
+      limit = older ? 24 : 264
+      neighbors = embeddings.select_nearest(user.email, (excluded.keys + candidates.keys).uniq,
+        limit, channels, user.preferences.shorts_threshold, profiles, older)
+      videos = catalog.select(neighbors.map(&.video_id)).to_h { |item| {item.id, item} }
+      neighbors.each do |neighbor|
+        item = videos[neighbor.video_id]?
+        next unless item
+        candidate = Candidate.new(item, "semantic", nil, "interest:#{neighbor.profile}")
+        candidate.evergreen = older
+        candidates[item.id] = candidate
+        channels << item.ucid
       end
     end
   end
 
-  private def append_popular_fallbacks!(
-    candidates : Hash(String, Candidate),
-    desired_candidates : Int32,
-    watched_lookup : Hash(String, Bool),
-    hidden_videos : Hash(String, Bool),
-    boosted_channels : Hash(String, Bool),
-    demoted_channels : Hash(String, Bool),
-    subscribed_lookup : Hash(String, Bool),
-  )
-    return if candidates.size >= desired_candidates
-    return unless CONFIG.popular_enabled
-
-    popular_videos.each do |video|
-      break if candidates.size >= desired_candidates
-      next if watched_lookup[video.id] || hidden_videos[video.id] || candidates.has_key?(video.id)
-      next if subscribed_lookup[video.ucid]
-
-      item = recommendation_from_channel_video(video, metadata_source: "popular")
-      candidate = Candidate.new(item, "popular")
-      candidate.score_breakdown.fallback_boost = 12
-      candidate.score_breakdown.freshness = freshness_score(item)
-      candidate.score_breakdown.popularity = popularity_score(item)
-      candidate = apply_channel_feedback(candidate, boosted_channels, demoted_channels)
-      candidates[item.id] = candidate
+  private def score_candidates!(candidates, user, profiles, excluded_channels, feedback, feed_mode)
+    return if candidates.empty?
+    ids = candidates.keys
+    embeddings = Invidious::Database::VideoEmbeddings
+    secondary = Hash(String, Float64).new
+    similarities = embeddings.compute_similarities(user.email, ids, profiles, secondary)
+    calibration = profiles.empty? ? Taste.calibrate([] of Float64) : embeddings.calibration(profiles, excluded_channels, user.preferences.shorts_threshold)
+    tracking = user.preferences.use_watch_history_for_recommendations
+    ignored = tracking ? Invidious::Database::RecommendationImpressions.ignored_penalties(user.email) : Hash(String, Int32).new
+    negatives = if CONFIG.semantic_recommendations_enabled && (tracking || feedback.any? { |f| f.action == "less" })
+                  embeddings.topic_penalties(user.email, ids, tracking)
+                else
+                  Hash(String, Int32).new
+                end
+    creators = Invidious::Database::RecommendationCandidates.creator_signals(similarities.keys)
+    candidates.each do |id, candidate|
+      score = candidate.score_breakdown
+      score.freshness = freshness_score(candidate.item)
+      score.popularity = popularity_score(candidate.item)
+      score.interest_penalty = -(ignored.fetch(id, 0) + negatives.fetch(id, 0))
+      if similarity = similarities[id]?
+        score.semantic_affinity = calibration.bonus(similarity)
+        if score.semantic_affinity >= 16
+          small, rising = creators.fetch(id, {false, false})
+          score.discovery_boost += 8 if small
+          score.discovery_boost += 12 if rising
+          if secondary.fetch(id, 0.0) > calibration.median + 0.03
+            score.discovery_boost += feed_mode == "explore" ? 12 : 6
+          end
+        end
+      end
+    end
+    candidates.reject! do |_, candidate|
+      # A weak nearest neighbor is still a weak match, even on a small index.
+      candidate.source == "semantic" && candidate.score_breakdown.semantic_affinity < (candidate.evergreen ? 36 : 1)
     end
   end
 
@@ -738,55 +497,12 @@ module Invidious::Recommendations
 
   private def apply_jitter!(candidates : Hash(String, Candidate), email : String, nonce : String? = nil)
     bucket = nonce || (Time.utc.to_unix // 86400).to_s
-    range = nonce ? 25 : 7
+    range = nonce ? 10 : 5
     candidates.each do |id, candidate|
       digest = sha256("#{email}\u0000#{id}\u0000#{bucket}")
       slice = digest[0, 4].to_i64(base: 16)
       candidate.score_breakdown.jitter = (slice % range).to_i32
       candidates[id] = candidate
-    end
-  end
-
-  # Maximum positive semantic-affinity bonus awarded to a candidate (corresponds
-  # to cosine similarity == 1). Negative similarities are ignored so the
-  # semantic signal acts as a booster rather than a demoter.
-  SEMANTIC_AFFINITY_WEIGHT = 60
-
-  private def apply_semantic_affinity!(candidates : Hash(String, Candidate), email : String)
-    return if candidates.empty?
-
-    candidate_ids = candidates.keys
-    similarities = Invidious::Database::VideoEmbeddings.compute_similarities(email, candidate_ids)
-    return if similarities.empty?
-
-    candidates.each do |id, candidate|
-      similarity = similarities[id]?
-      next if similarity.nil?
-
-      bonus = (similarity * SEMANTIC_AFFINITY_WEIGHT).round.to_i32
-      bonus = 0 if bonus < 0
-      next if bonus == 0
-
-      candidate.score_breakdown.semantic_affinity = bonus
-      candidates[id] = candidate
-    end
-  end
-
-  private def refresh_snapshots_synchronously(
-    seeds : Array(Invidious::Database::RecommendationSeedRecord),
-    preferences : ::Preferences,
-  )
-    region = preferences.region
-    seeds.first(SNAPSHOT_REFRESH_BATCH).each do |seed|
-      begin
-        video = get_video(seed.video_id, region: region)
-        snapshot_items = video.related_videos.first(RELATED_PER_SEED).compact_map do |related_video|
-          recommendation_from_related_video(related_video, metadata_source: "stored_related")
-        end
-        Invidious::Database::VideoRecommendations.upsert(seed.video_id, snapshot_items)
-      rescue ex
-        LOGGER.warn("recommendations.sync_snapshot_refresh failed for #{seed.video_id}: #{ex.message}")
-      end
     end
   end
 
@@ -804,95 +520,6 @@ module Invidious::Recommendations
     candidate
   end
 
-  # Apply quotas after channel/seed diversity, separately for each displayed page.
-  def mix_pages(candidates : Array(Candidate), page_size : Int32, subscribed_lookup : Hash(String, Bool), feed_mode : String) : Array(Candidate)
-    return candidates if page_size <= 0
-    discovery, primary = candidates.partition { |candidate| discovery_candidate?(candidate, subscribed_lookup) }
-    result = [] of Candidate
-    di = 0
-    pi = 0
-    while di < discovery.size || pi < primary.size
-      size = {page_size, discovery.size - di + primary.size - pi}.min
-      need = {discovery_slots_target(size, feed_mode), discovery.size - di}.min
-      need = {need, size - (primary.size - pi)}.max
-      size.times do |slot|
-        take_discovery = ((slot + 1) * need) // size > (slot * need) // size
-        if take_discovery
-          result << discovery[di]
-          di += 1
-        else
-          result << primary[pi]
-          pi += 1
-        end
-      end
-    end
-    result
-  end
-
-  private def diversify(candidates : Array(Candidate), limit : Int32) : Array(Candidate)
-    selected = [] of Candidate
-    deferred = [] of Candidate
-    channel_counts = Hash(String, Int32).new(0)
-    seed_counts = Hash(String, Int32).new(0)
-
-    candidates.each do |candidate|
-      break if selected.size >= limit
-
-      channel_id = candidate.item.ucid
-      seed_key = diversify_seed_key(candidate)
-
-      if !channel_id.empty? && channel_counts[channel_id] >= PER_CHANNEL_LIMIT
-        next
-      end
-
-      if !seed_key.empty? && seed_counts[seed_key] >= PER_SEED_LIMIT
-        deferred << candidate
-        next
-      end
-
-      if !selected.empty? && !channel_id.empty? && selected.last.item.ucid == channel_id
-        candidate.score_breakdown.diversity_penalty -= 10
-        deferred << candidate
-        next
-      end
-
-      selected << candidate
-      channel_counts[channel_id] += 1 unless channel_id.empty?
-      seed_counts[seed_key] += 1 unless seed_key.empty?
-    end
-
-    deferred.each do |candidate|
-      break if selected.size >= limit
-
-      channel_id = candidate.item.ucid
-      seed_key = diversify_seed_key(candidate)
-      next if !channel_id.empty? && channel_counts[channel_id] >= PER_CHANNEL_LIMIT
-
-      selected << candidate
-      channel_counts[channel_id] += 1 unless channel_id.empty?
-      seed_counts[seed_key] += 1 unless seed_key.empty?
-    end
-
-    selected
-  end
-
-  private def diversify_seed_key(candidate : Candidate) : String
-    seed_id = candidate.seed_video_id || ""
-    return seed_id unless seed_id.empty?
-
-    case candidate.source
-    when "youtube_popular"
-      seed_title = candidate.seed_title || ""
-      seed_title.empty? ? "youtube_popular:#{candidate.item.ucid}" : "youtube_popular:#{seed_title}"
-    when "semantic"
-      "semantic:#{candidate.seed_title}"
-    when "trending"
-      "trending:#{candidate.item.ucid}"
-    else
-      candidate.source
-    end
-  end
-
   private def recommendation_reason(candidate : Candidate, locale : String?) : String
     case candidate.source
     when "history"
@@ -903,8 +530,10 @@ module Invidious::Recommendations
       end
 
       return I18n.translate(locale, "recommendation_reason_from_recent_watches")
-    when "subscriptions"
-      return I18n.translate(locale, "recommendation_reason_from_subscriptions")
+    when "boosted"
+      return I18n.translate(locale, "recommendation_reason_boosted")
+    when "catalog"
+      return I18n.translate(locale, "recommendation_reason_catalog")
     when "explore_search"
       if seed_title = candidate.seed_title
         if !seed_title.empty?
@@ -914,6 +543,7 @@ module Invidious::Recommendations
 
       return I18n.translate(locale, "recommendation_reason_from_discovery_search_generic")
     when "semantic"
+      return I18n.translate(locale, "recommendation_reason_evergreen") if candidate.evergreen
       return I18n.translate(locale, "recommendation_reason_from_semantic")
     when "trending"
       return I18n.translate(locale, "recommendation_reason_from_trending")
@@ -933,34 +563,31 @@ module Invidious::Recommendations
     age_days = (Time.utc - published).total_days
     return 0 if age_days < 0
 
-    if age_days < 30
-      {30 - age_days.to_i, 1}.max
-    elsif age_days < 365
-      # Decay from 8 down to 2 over ~11 months
-      ratio = (age_days - 30) / 335.0
-      {(8 - (6 * ratio).to_i), 2}.max
-    else
-      1
-    end
+    (24 * (0.5 ** (age_days / 14.0))).round.to_i
   end
 
   private def popularity_score(item : Invidious::Recommendations::Video) : Int32
     views = item.views || 0_i64
     return 0 if views <= 0
 
-    score = ((Math.log10(views.to_f) * 6) - 18).round.to_i32
+    score = ((Math.log10(views.to_f) * 3) - 9).round.to_i32
     score = 0 if score < 0
-    score > 32 ? 32 : score
+    score > 16 ? 16 : score
   end
 
-  private def cache_fingerprint(
+  # Settings that change which videos are eligible or how they rank. Watch
+  # history and new uploads are deliberately absent: watching a video must not
+  # invalidate the page the viewer is about to return to (watched videos are
+  # filtered at serve time), and history is picked up when CACHE_TTL expires.
+  # Public so this contract can be covered without database fixtures.
+  def cache_fingerprint(
     user : Invidious::User,
-    seeds : Array(Invidious::Database::RecommendationSeedRecord),
     feedback : Array(Invidious::Database::RecommendationFeedbackRecord),
     feed_mode : String,
   ) : String
     parts = [] of String
-    parts << "alg:discovery_v9_catalog_profiles_generations"
+    parts << "alg:personalized_v11"
+    parts << CONFIG.semantic_recommendations_enabled.to_s
     parts << feed_mode
     parts << (Time.utc.to_unix // 86400).to_s
     parts << user.preferences.locale
@@ -970,25 +597,9 @@ module Invidious::Recommendations
     parts << sha256(user.preferences.blocked_channels.map(&.downcase).sort!.join("\u0000"))
     parts << sha256(user.preferences.blocked_phrases.map(&.downcase).sort!.join("\u0000"))
     parts << sha256(user.subscriptions.sort.join("\u0000"))
-    parts << latest_subscription_publish_marker(user.subscriptions)
-    parts << seeds.map { |seed| "#{seed.video_id}:#{seed.watched_at.to_unix}" }.join("\u0000")
     parts << feedback.map { |entry| "#{entry.action}:#{entry.target_type}:#{entry.target_id}:#{entry.updated.to_unix}" }.join("\u0000")
 
     sha256(parts.join("\u0001"))
-  end
-
-  private def latest_subscription_publish_marker(subscriptions : Array(String)) : String
-    return "0" if subscriptions.empty?
-
-    latest = PG_DB.query_one?(
-      "SELECT MAX(published) FROM channel_videos WHERE ucid = ANY($1)",
-      subscriptions, as: Time?
-    )
-
-    latest.try(&.to_unix.to_s) || "0"
-  rescue ex
-    LOGGER.warn("recommendations.latest_subscription_publish_marker failed: #{ex.message}")
-    "0"
   end
 
   private def normalize_feed_mode(mode : String) : String
@@ -1012,28 +623,15 @@ module Invidious::Recommendations
     items.reject! { |item| subscribed.includes?(item.ucid) }
   end
 
-  private def discovery_slots_target(limit : Int32, feed_mode : String) : Int32
-    return 0 if limit <= 0
-    return 1 if limit <= 4
-
-    percent = case normalize_feed_mode(feed_mode)
-              when "familiar" then 25
-              when "explore"  then 65
-              else                 45
-              end
-    target = (limit * percent) // 100
-    target = 2 if limit >= 6 && target < 2
-    target = limit if target > limit
-    target
+  def eligible_age?(item, source)
+    published = item.published_time
+    return false unless published
+    return true if within_feed_age_limit?(published)
+    source == "semantic" && !item.live_now && (Time.utc - published).in?(MAX_VIDEO_AGE..EVERGREEN_AGE)
   end
 
-  private def discovery_pool_target(limit : Int32, feed_mode : String) : Int32
-    return 0 if limit <= 0
-
-    target = discovery_slots_target(limit, feed_mode) * 2
-    target = 12 if limit >= 12 && target < 12
-    target = (MAX_CANDIDATES * 2 // 3) if target > (MAX_CANDIDATES * 2 // 3)
-    target
+  private def short?(item, threshold)
+    (threshold > 0 && item.is_short) || short_form_video?(item, threshold)
   end
 
   # Public so the capacity invariant can be covered without database fixtures.
@@ -1051,32 +649,6 @@ module Invidious::Recommendations
     retained = retained.last(limit)
     candidates.clear
     retained.each { |candidate| candidates[candidate.item.id] = candidate }
-  end
-
-  private def youtube_popular_slots_target(limit : Int32) : Int32
-    return 0 if limit <= 0
-
-    target = (limit * 45) // 100
-    target = 4 if limit >= 8 && target < 4
-    target = limit if target > limit
-    target
-  end
-
-  private def trending_slots_target(limit : Int32) : Int32
-    return 0 if limit <= 0
-
-    target = (limit * 30) // 100
-    target = 3 if limit >= 8 && target < 3
-    target = limit if target > limit
-    target
-  end
-
-  private def discovery_candidate?(candidate : Candidate, subscribed_lookup : Hash(String, Bool)) : Bool
-    return false unless {"semantic", "youtube_popular", "trending", "explore_search"}.includes?(candidate.source)
-    return true if candidate.source == "semantic"
-    return false if subscribed_lookup[candidate.item.ucid]
-
-    true
   end
 
   private def merge_unique_queries(
@@ -1156,7 +728,7 @@ module Invidious::Recommendations
 
     queries
   rescue ex
-    LOGGER.warn("recommendations.subscription_discovery_queries failed for #{user.email}: #{ex.message}")
+    LOGGER.warn("recommendations.subscription_discovery_queries failed (#{ex.class})")
     [] of NamedTuple(query: String, seed_video_id: String, seed_title: String, seed_index: Int32)
   end
 
@@ -1333,7 +905,7 @@ module Invidious::Recommendations
   end
 
   private def recommendation_from_channel_video(video : ChannelVideo, metadata_source : String) : Invidious::Recommendations::Video
-    Invidious::Recommendations::Video.new(
+    item = Invidious::Recommendations::Video.new(
       id: video.id,
       title: video.title,
       author: video.author,
@@ -1353,5 +925,7 @@ module Invidious::Recommendations
       score_breakdown: Invidious::Recommendations::ScoreBreakdown.new,
       metadata_source: metadata_source,
     )
+    item.is_short = video.is_short
+    item
   end
 end

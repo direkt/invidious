@@ -637,8 +637,77 @@ player.ready(function () {
 
     if (video_data.live_now) {
         patch_live_dvr_sync(player);
+        watch_live_end(player);
     }
 });
+
+// Once a livestream ends, YouTube answers every live HLS segment with 403 and
+// VHS bounces between renditions forever. After a few consecutive segment
+// failures, ask the API whether the stream is still live and reload the page
+// (which then serves the finished video) once it is not.
+var LIVE_END_ERROR_THRESHOLD = 3;
+var LIVE_END_POLL_INTERVAL_MS = 20000;
+var LIVE_END_MAX_POLLS = 45;
+
+function watch_live_end(player) {
+    var tech = player.tech({ IWillNotUseThisInPlugins: true });
+    var vhs = tech && tech.vhs;
+    var mpc = vhs && vhs.masterPlaylistController_;
+    var segment_loader = mpc && mpc.mainSegmentLoader_;
+    if (!segment_loader) {
+        return;
+    }
+
+    var consecutive_errors = 0;
+    var polls = 0;
+    var poll_timer = null;
+
+    var stop_polling = function () {
+        if (poll_timer) {
+            clearTimeout(poll_timer);
+            poll_timer = null;
+        }
+    };
+
+    var poll = function () {
+        poll_timer = null;
+        if (consecutive_errors < LIVE_END_ERROR_THRESHOLD || polls >= LIVE_END_MAX_POLLS) {
+            return;
+        }
+        polls++;
+
+        var schedule_next = function () {
+            if (!poll_timer) poll_timer = setTimeout(poll, LIVE_END_POLL_INTERVAL_MS);
+        };
+
+        helpers.xhr('GET', '/api/v1/videos/' + video_data.id + '?fields=liveNow', {}, {
+            on200: function (response) {
+                if (response && response.liveNow === false) {
+                    console.warn('Livestream has ended, reloading...');
+                    location.reload();
+                } else {
+                    schedule_next();
+                }
+            },
+            onNon200: schedule_next,
+            onError: schedule_next,
+            onTimeout: schedule_next
+        });
+    };
+
+    segment_loader.on('error', function () {
+        consecutive_errors++;
+        if (consecutive_errors >= LIVE_END_ERROR_THRESHOLD && !poll_timer && polls < LIVE_END_MAX_POLLS) {
+            poll_timer = setTimeout(poll, 0);
+        }
+    });
+
+    segment_loader.on('appended', function () {
+        consecutive_errors = 0;
+        polls = 0;
+        stop_polling();
+    });
+}
 
 // With our server-synthesized DVR backfill, VHS buffers a segment near the
 // end of the playlist first. It records that segment.start at a small MSE

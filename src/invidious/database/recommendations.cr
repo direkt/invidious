@@ -20,6 +20,8 @@ module Invidious::Recommendations
     property diversity_penalty : Int32 = 0
     property jitter : Int32 = 0
     property semantic_affinity : Int32 = 0
+    property discovery_boost : Int32 = 0
+    property interest_penalty : Int32 = 0
 
     def initialize(
       @cooccurrence : Int32 = 0,
@@ -49,7 +51,7 @@ module Invidious::Recommendations
         fallback_boost +
         diversity_penalty +
         jitter +
-        semantic_affinity
+        semantic_affinity + discovery_boost + interest_penalty
     end
   end
 
@@ -75,6 +77,7 @@ module Invidious::Recommendations
     property seed_title : String? = nil
     property score_breakdown : ScoreBreakdown = ScoreBreakdown.new
     property metadata_source : String = ""
+    property is_short : Bool = false
 
     @[JSON::Field(ignore: true)]
     property expose_debug : Bool = false
@@ -118,7 +121,7 @@ module Invidious::Recommendations
     end
 
     def metadata_complete? : Bool
-      !@published_unix.nil? && !@length_seconds_value.nil?
+      !@published_unix.nil? && (live_now || length_seconds > 0)
     end
 
     def to_json(locale : String?, json : JSON::Builder)
@@ -186,6 +189,8 @@ module Invidious::Recommendations
               json.field "diversityPenalty", self.score_breakdown.diversity_penalty
               json.field "jitter", self.score_breakdown.jitter
               json.field "semanticAffinity", self.score_breakdown.semantic_affinity
+              json.field "interestPenalty", self.score_breakdown.interest_penalty
+              json.field "discoveryBoost", self.score_breakdown.discovery_boost
               json.field "total", self.score_breakdown.total
             end
           end
@@ -251,6 +256,9 @@ module Invidious::Database
     property target_type : String
     property target_id : String
     property updated : Time
+
+    def initialize(@email : String, @action : String, @target_type : String, @target_id : String, @updated : Time)
+    end
   end
 
   struct RecommendationSnapshotRecord
@@ -319,8 +327,9 @@ module Invidious::Database::RecommendationSeeds
 
   def select_recent(email : String, limit : Int32 = 48) : Array(Invidious::Database::RecommendationSeedRecord)
     request = <<-SQL
-      SELECT * FROM recommendation_seeds
-      WHERE email = $1
+      SELECT * FROM recommendation_seeds s
+      WHERE email = $1 AND NOT EXISTS (SELECT 1 FROM recommendation_feedback f
+        WHERE f.email = s.email AND f.target_id = s.video_id AND f.action = 'ignore' AND f.target_type = 'video')
       ORDER BY watched_at DESC
       LIMIT $2
       SQL
@@ -400,6 +409,19 @@ module Invidious::Database::RecommendationFeedback
     delete(email, "hide", "video", video_id)
   end
 
+  def set_video_preference(email : String, video_id : String, action : String, enabled : Bool)
+    raise "Unsupported video preference" unless {"ignore", "less"}.includes?(action)
+    if enabled
+      upsert(email, action, "video", video_id)
+    else
+      delete(email, action, "video", video_id)
+    end
+  end
+
+  def ignored?(email : String, video_id : String) : Bool
+    PG_DB.query_one("SELECT EXISTS(SELECT 1 FROM recommendation_feedback WHERE email = $1 AND action = 'ignore' AND target_type = 'video' AND target_id = $2)", email, video_id, as: Bool)
+  end
+
   def set_channel_preference(email : String, ucid : String, action : String)
     raise "Unsupported channel preference" unless {"boost", "demote", "block"}.includes?(action)
     PG_DB.transaction do |txn|
@@ -468,6 +490,10 @@ end
 module Invidious::Database::VideoRecommendations
   extend self
 
+  def fresh?(video_id : String) : Bool
+    PG_DB.query_one("SELECT EXISTS(SELECT 1 FROM video_recommendations WHERE source_video_id = $1 AND updated > now() - interval '1 day')", video_id, as: Bool)
+  end
+
   def upsert(source_video_id : String, recommendations : Array(Invidious::Recommendations::Video))
     request = <<-SQL
       INSERT INTO video_recommendations (source_video_id, updated, recommendations)
@@ -531,9 +557,13 @@ module Invidious::Database::RecommendationCaches
     PG_DB.exec("DELETE FROM recommendation_feeds WHERE email = $1", email)
   end
 
+  def forget_generations(email : String)
+    PG_DB.exec("DELETE FROM recommendation_feed_generations WHERE email = $1", email)
+  end
+
   def clear(email : String)
     delete(email)
-    PG_DB.exec("DELETE FROM recommendation_feed_generations WHERE email = $1", email)
+    forget_generations(email)
     PG_DB.exec("DELETE FROM recommendation_impressions WHERE email = $1", email)
   end
 
@@ -556,6 +586,29 @@ module Invidious::Database::RecommendationImpressions
       INSERT INTO recommendation_impressions (email, video_id, shown_at)
         SELECT $1, unnest($2::text[]), now()
       ON CONFLICT (email, video_id) DO UPDATE SET shown_at = now()
+      SQL
+  end
+
+  # Page delivery and actual visibility are different signals. No activity
+  # is inferred from an API response or a preloaded page.
+  def visible(email : String, ids : Array(String))
+    return if ids.empty?
+    PG_DB.exec(<<-SQL, email, ids)
+      UPDATE recommendation_impressions SET
+        visible_count = CASE WHEN visible_at > now() - interval '7 days' THEN least(visible_count + 1, 5) ELSE 1 END,
+        visible_at = now()
+      WHERE email = $1 AND video_id = ANY($2) AND shown_at > now() - interval '1 day'
+        AND (visible_at IS NULL OR visible_at < now() - interval '1 day')
+      SQL
+  end
+
+  def ignored_penalties(email : String) : Hash(String, Int32)
+    PG_DB.query_all(<<-SQL, email, as: {String, Int32}).to_h
+      SELECT i.video_id, round(least(12, (visible_count - 1) * 4) *
+        power(0.5, extract(epoch FROM now() - visible_at) / 259200.0))::integer
+      FROM recommendation_impressions i
+      WHERE email = $1 AND visible_count >= 2 AND visible_at > now() - interval '7 days'
+        AND NOT EXISTS (SELECT 1 FROM recommendation_seeds s WHERE s.email=i.email AND s.video_id=i.video_id)
       SQL
   end
 

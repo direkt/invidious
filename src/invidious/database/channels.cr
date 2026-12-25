@@ -111,6 +111,16 @@ module Invidious::Database::ChannelVideos
     end
   end
 
+  def mark_shorts(ucid : String, ids : Array(String))
+    return if ids.empty?
+
+    result = PG_DB.exec(<<-SQL, ucid, ids)
+      UPDATE channel_videos SET is_short = true
+      WHERE ucid = $1 AND id = ANY($2) AND NOT is_short
+      SQL
+    Invidious::Database::Users.feed_needs_update(ucid) if result.rows_affected > 0
+  end
+
   # -------------------
   #  Insert
   # -------------------
@@ -124,6 +134,7 @@ module Invidious::Database::ChannelVideos
       "channel_videos.author IS DISTINCT FROM $6",
       "($7 > 0 AND channel_videos.length_seconds IS DISTINCT FROM $7)",
       "channel_videos.live_now IS DISTINCT FROM $8",
+      "($11 AND NOT channel_videos.is_short)",
     ]
     feed_change_conditions_existing = [
       "existing.title IS DISTINCT FROM $2",
@@ -132,6 +143,7 @@ module Invidious::Database::ChannelVideos
       "existing.author IS DISTINCT FROM $6",
       "($7 > 0 AND existing.length_seconds IS DISTINCT FROM $7)",
       "existing.live_now IS DISTINCT FROM $8",
+      "($11 AND NOT existing.is_short)",
     ]
 
     if with_premiere_timestamp
@@ -146,19 +158,21 @@ module Invidious::Database::ChannelVideos
     feed_changed_existing = feed_change_conditions_existing.join(" OR ")
     any_changed_conflict = "#{feed_changed_conflict} OR channel_videos.views IS DISTINCT FROM $10"
 
+    # A later refresh can lack the Shorts tab or alternate link. Keep positive
+    # identifications independently of any duration or view count updates.
     request = <<-SQL
       WITH existing AS (
-        SELECT title, published, ucid, author, length_seconds, live_now, premiere_timestamp
+        SELECT title, published, ucid, author, length_seconds, live_now, premiere_timestamp, is_short
         FROM channel_videos
         WHERE id = $1
       ),
       upsert AS (
         INSERT INTO channel_videos
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         ON CONFLICT (id) DO UPDATE
         SET title = $2, published = $3, updated = $4, ucid = $5,
             author = $6, length_seconds = CASE WHEN $7 > 0 THEN $7 ELSE channel_videos.length_seconds END,
-            live_now = $8, #{last_items}
+            live_now = $8, is_short = channel_videos.is_short OR $11, #{last_items}
         WHERE #{any_changed_conflict}
         RETURNING (xmax=0) AS was_insert
       )

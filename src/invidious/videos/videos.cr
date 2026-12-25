@@ -305,9 +305,12 @@ end
 def get_video(id, refresh = true, region = nil, force_refresh = false)
   if (video = Invidious::Database::Videos.select(id)) && !region
     # If record was last updated over 10 minutes ago, or video has since premiered,
-    # refresh (expire param in response lasts for 6 hours)
+    # refresh (expire param in response lasts for 6 hours).
+    # Live records go stale much faster: once the stream ends YouTube rejects
+    # its HLS segments with 403, so notice the end within a minute.
+    max_age = video.live_now ? 1.minute : 10.minutes
     if (refresh &&
-       (Time.utc - video.updated > 10.minutes) ||
+       (Time.utc - video.updated > max_age) ||
        (video.premiere_timestamp.try &.< Time.utc)) ||
        force_refresh ||
        video.schema_version != Video::SCHEMA_VERSION # cache control

@@ -35,7 +35,8 @@ module Invidious::User::Users
           END AS length_seconds,
           cv.live_now,
           cv.premiere_timestamp,
-          cv.views
+          cv.views,
+          COALESCE(cv2.is_short, false) AS is_short
         FROM #{view_name} cv
         LEFT JOIN channel_videos cv2
           ON cv2.id = cv.id
@@ -61,11 +62,24 @@ module Invidious::User::Users
           END AS length_seconds,
           cv.live_now,
           cv.premiere_timestamp,
-          cv.views
+          cv.views,
+          cv.is_short
         FROM channel_videos cv
         LEFT JOIN videos v
           ON v.id = cv.id
       ) AS cv
+      SQL
+  end
+
+  # Bind the user's threshold as $1. Filter the source before pagination or
+  # DISTINCT ON so a Short never displaces an eligible video from its channel.
+  def subscription_videos_sql(user : Invidious::User? = nil)
+    source = user ? subscription_view_with_length_sql("subscriptions_#{sha256(user.email)}") : channel_videos_with_length_sql
+    <<-SQL
+      (
+        SELECT * FROM #{source}
+        WHERE $1::int <= 0 OR (NOT is_short AND (length_seconds = 0 OR length_seconds > $1))
+      ) AS subscription_videos
       SQL
   end
 
@@ -116,16 +130,16 @@ module Invidious::User::Users
     # are not excluded — RefreshRecentViewsJob fills them in over time.
     PG_DB.query_all(
       <<-SQL,
-        SELECT * FROM channel_videos
-        WHERE ucid = ANY($1)
+        SELECT * FROM #{subscription_videos_sql}
+        WHERE ucid = ANY($2)
           AND published > now() - interval '7 days'
           AND live_now = false
           AND (premiere_timestamp IS NULL OR premiere_timestamp <= now())
         ORDER BY (COALESCE(views, 0)::float8 / GREATEST(EXTRACT(EPOCH FROM (now() - published)) / 3600.0, 1.0)) DESC,
                  published DESC
-        LIMIT $2
+        LIMIT $3
         SQL
-      user.subscriptions, max_results, as: ChannelVideo
+      user.preferences.shorts_threshold, user.subscriptions, max_results, as: ChannelVideo
     )
   rescue ex
     LOGGER.error("get_trending_subscription_feed: #{ex.message}")
@@ -135,85 +149,11 @@ module Invidious::User::Users
   def get_grouped_subscription_feed(user : Invidious::User, ucids : Array(String), max_results = 40, page = 1)
     limit = max_results.clamp(0, MAX_ITEMS_PER_PAGE)
     offset = pagination_offset(page, limit)
-    shorts_threshold = user.preferences.shorts_threshold
 
     return [] of ChannelVideo, [] of ChannelVideo, 0 if ucids.empty?
 
     notification_ids = Invidious::Database::Users.select_notifications(user)
-    watched = user.watched
-
-    # notifications_only: only show channel_videos whose id is in the user's
-    # notification list and whose channel is in the group.
-    if user.preferences.notifications_only
-      notifications = PG_DB.query_all(
-        <<-SQL,
-          SELECT * FROM #{channel_videos_with_length_sql}
-          WHERE ucid = ANY($1) AND id = ANY($2)
-            AND (length_seconds = 0 OR length_seconds > $3)
-          ORDER BY #{SUBSCRIPTION_ORDER_SQL}
-          SQL
-        ucids, notification_ids, shorts_threshold, as: ChannelVideo
-      )
-      apply_subscription_sort!(notifications, user.preferences.sort)
-      notifications = notifications[offset, limit]? || [] of ChannelVideo
-      return [] of ChannelVideo, notifications, notifications.size
-    end
-
-    videos = if user.preferences.latest_only
-               # One row per channel, newest first. `unseen_only` filters watched.
-               if user.preferences.unseen_only && !watched.empty?
-                 PG_DB.query_all(
-                   <<-SQL,
-                     SELECT DISTINCT ON (ucid) * FROM #{channel_videos_with_length_sql}
-                     WHERE ucid = ANY($1) AND NOT id = ANY($2)
-                     ORDER BY #{SUBSCRIPTION_DISTINCT_ORDER_SQL}
-                     SQL
-                   ucids, watched, as: ChannelVideo
-                 )
-               else
-                 PG_DB.query_all(
-                   <<-SQL,
-                     SELECT DISTINCT ON (ucid) * FROM #{channel_videos_with_length_sql}
-                     WHERE ucid = ANY($1)
-                     ORDER BY #{SUBSCRIPTION_DISTINCT_ORDER_SQL}
-                     SQL
-                   ucids, as: ChannelVideo
-                 )
-               end.tap do |rows|
-                 sort_channel_videos_by_published_desc!(rows)
-                 rows.reject! { |v| short_form_video?(v, shorts_threshold) }
-               end
-             elsif user.preferences.unseen_only && !watched.empty?
-               PG_DB.query_all(
-                 <<-SQL,
-                   SELECT * FROM #{channel_videos_with_length_sql}
-                   WHERE ucid = ANY($1) AND NOT id = ANY($2)
-                     AND (length_seconds = 0 OR length_seconds > $3)
-                   ORDER BY #{SUBSCRIPTION_ORDER_SQL}
-                   LIMIT $4 OFFSET $5
-                   SQL
-                 ucids, watched, shorts_threshold, limit, offset, as: ChannelVideo
-               )
-             else
-               PG_DB.query_all(
-                 <<-SQL,
-                   SELECT * FROM #{channel_videos_with_length_sql}
-                   WHERE ucid = ANY($1)
-                     AND (length_seconds = 0 OR length_seconds > $2)
-                   ORDER BY #{SUBSCRIPTION_ORDER_SQL}
-                   LIMIT $3 OFFSET $4
-                   SQL
-                 ucids, shorts_threshold, limit, offset, as: ChannelVideo
-               )
-             end
-
-    apply_subscription_sort!(videos, user.preferences.sort)
-    videos = paginate_items(videos, page, limit) if user.preferences.latest_only
-    page_size = videos.size
-    notifications = videos.select { |video| notification_ids.includes?(video.id) }
-    videos = videos - notifications
-
-    return videos, notifications, page_size
+    read_subscription_feed(user, subscription_videos_sql, ucids, limit, offset, notification_ids)
   rescue ex
     LOGGER.error("get_grouped_subscription_feed: #{ex.message}")
     return [] of ChannelVideo, [] of ChannelVideo, 0
@@ -241,206 +181,64 @@ module Invidious::User::Users
   def get_subscription_feed(user, max_results = 40, page = 1)
     limit = max_results.clamp(0, MAX_ITEMS_PER_PAGE)
     offset = pagination_offset(page, limit)
-    shorts_threshold = user.preferences.shorts_threshold
+    return [] of ChannelVideo, [] of ChannelVideo, 0 if user.subscriptions.empty?
 
     notification_ids = Invidious::Database::Users.select_notifications(user)
-    view_name = "subscriptions_#{sha256(user.email)}"
-    notifications = [] of ChannelVideo
-
     begin
-      videos, notifications, page_size = get_subscription_feed_from_view(user, view_name, limit, offset, notification_ids)
+      feed = read_subscription_feed(user, subscription_videos_sql(user), user.subscriptions, limit, offset, notification_ids)
+      # A page containing only notifications is still a complete result.
+      return feed unless feed[2].zero?
     rescue ex
-      LOGGER.error("get_subscription_feed: failed to read #{view_name} for #{user.email}: #{ex.message}")
-      videos = [] of ChannelVideo
-      page_size = 0
+      LOGGER.error("get_subscription_feed: failed to read subscription view for #{user.email}: #{ex.message}")
     end
 
-    if videos.empty? && !user.subscriptions.empty?
-      begin
-        videos, notifications, page_size = get_subscription_feed_from_channel_videos(user, limit, offset, notification_ids)
-      rescue ex
-        LOGGER.error("get_subscription_feed: fallback to channel_videos failed for #{user.email}: #{ex.message}")
-        videos = [] of ChannelVideo
-        notifications = [] of ChannelVideo
-        page_size = 0
-      end
-
-      if videos.empty? && !user.preferences.notifications_only &&
-         !user.preferences.unseen_only &&
-         !user.preferences.latest_only &&
-         offset == 0
-        # Safety fallback when split sources disagree: always return latest channel videos.
-        begin
-          videos = PG_DB.query_all(
-            "SELECT * FROM #{channel_videos_with_length_sql} WHERE ucid = ANY($1) AND (length_seconds = 0 OR length_seconds > $2) ORDER BY #{SUBSCRIPTION_ORDER_SQL} LIMIT $3 OFFSET $4",
-            user.subscriptions, shorts_threshold, limit, offset, as: ChannelVideo
-          )
-          page_size = videos.size
-        rescue ex
-          LOGGER.error("get_subscription_feed: emergency channel_videos fallback failed for #{user.email}: #{ex.message}")
-        end
-      end
-    end
-
-    return videos, notifications, page_size
+    # Use current channel data if the materialized view is missing or stale.
+    read_subscription_feed(user, subscription_videos_sql, user.subscriptions, limit, offset, notification_ids)
+  rescue ex
+    LOGGER.error("get_subscription_feed: #{ex.message}")
+    return [] of ChannelVideo, [] of ChannelVideo, 0
   end
 
-  private def get_subscription_feed_from_view(user, view_name, limit, offset, notifications)
-    view_with_length = subscription_view_with_length_sql(view_name)
-    shorts_threshold = user.preferences.shorts_threshold
-
-    if user.preferences.notifications_only
-      # Only show notifications
+  private def read_subscription_feed(user, source, ucids, limit, offset, notification_ids)
+    prefs = user.preferences
+    if prefs.notifications_only
       notifications = PG_DB.query_all(
-        "SELECT * FROM #{view_with_length} WHERE id = ANY($1) AND (length_seconds = 0 OR length_seconds > $2) ORDER BY #{SUBSCRIPTION_ORDER_SQL}",
-        notifications, shorts_threshold, as: ChannelVideo
+        "SELECT * FROM #{source} WHERE ucid = ANY($2) AND id = ANY($3) ORDER BY #{SUBSCRIPTION_ORDER_SQL}",
+        prefs.shorts_threshold, ucids, notification_ids, as: ChannelVideo
       )
-      videos = [] of ChannelVideo
-
-      sort_channel_videos_by_published_desc!(notifications)
-
-      case user.preferences.sort
-      when "alphabetically"
-        notifications.sort_by!(&.title)
-      when "alphabetically - reverse"
-        notifications.sort_by!(&.title).reverse!
-      when "channel name"
-        notifications.sort_by!(&.author)
-      when "channel name - reverse"
-        notifications.sort_by!(&.author).reverse!
-      end
-
+      apply_subscription_sort!(notifications, prefs.sort)
       notifications = notifications[offset, limit]? || [] of ChannelVideo
-
-      return videos, notifications, notifications.size
-    else
-      if user.preferences.latest_only
-        if user.preferences.unseen_only
-          # Show latest video from a channel that a user hasn't watched
-          # "unseen_only" isn't really correct here, more accurate would be "unwatched_only"
-          videos = PG_DB.query_all("SELECT DISTINCT ON (ucid) * FROM #{view_with_length} WHERE NOT id = ANY ($1::text[]) ORDER BY #{SUBSCRIPTION_DISTINCT_ORDER_SQL}", user.watched, as: ChannelVideo)
-        else
-          # Show latest video from each channel
-          videos = PG_DB.query_all("SELECT DISTINCT ON (ucid) * FROM #{view_with_length} ORDER BY #{SUBSCRIPTION_DISTINCT_ORDER_SQL}", as: ChannelVideo)
-        end
-
-        sort_channel_videos_by_published_desc!(videos)
-        videos.reject! { |video| short_form_video?(video, shorts_threshold) }
-      else
-        if user.preferences.unseen_only
-          # Only show unwatched
-          videos = PG_DB.query_all("SELECT * FROM #{view_with_length} WHERE NOT id = ANY ($1::text[]) AND (length_seconds = 0 OR length_seconds > $2) ORDER BY #{SUBSCRIPTION_ORDER_SQL} LIMIT $3 OFFSET $4", user.watched, shorts_threshold, limit, offset, as: ChannelVideo)
-        else
-          # Sort subscriptions as normal
-          videos = PG_DB.query_all("SELECT * FROM #{view_with_length} WHERE length_seconds = 0 OR length_seconds > $1 ORDER BY #{SUBSCRIPTION_ORDER_SQL} LIMIT $2 OFFSET $3", shorts_threshold, limit, offset, as: ChannelVideo)
-        end
-      end
-
-      case user.preferences.sort
-      when "published - reverse"
-        sort_channel_videos_by_published_asc!(videos)
-      when "alphabetically"
-        videos.sort_by!(&.title)
-      when "alphabetically - reverse"
-        videos.sort_by!(&.title).reverse!
-      when "channel name"
-        videos.sort_by!(&.author)
-      when "channel name - reverse"
-        videos.sort_by!(&.author).reverse!
-      end
-
-      if user.preferences.latest_only
-        videos = videos[offset, limit]? || [] of ChannelVideo
-      end
-
-      page_size = videos.size
-
-      notifications = Invidious::Database::Users.select_notifications(user)
-      notifications = videos.select { |v| notifications.includes? v.id }
-      videos = videos - notifications
-
-      return videos, notifications, page_size
+      return [] of ChannelVideo, notifications, notifications.size
     end
-  end
 
-  private def get_subscription_feed_from_channel_videos(user, limit, offset, notifications)
-    channel_videos_with_length = channel_videos_with_length_sql
-    shorts_threshold = user.preferences.shorts_threshold
-
-    if user.preferences.notifications_only
-      notifications = PG_DB.query_all(
-        "SELECT * FROM #{channel_videos_with_length} WHERE ucid = ANY($1) AND id = ANY($2) AND (length_seconds = 0 OR length_seconds > $3) ORDER BY #{SUBSCRIPTION_ORDER_SQL}",
-        user.subscriptions, notifications, shorts_threshold, as: ChannelVideo
+    watched = prefs.unseen_only ? user.watched : [] of String
+    if prefs.latest_only
+      videos = PG_DB.query_all(
+        <<-SQL,
+          SELECT DISTINCT ON (ucid) * FROM #{source}
+          WHERE ucid = ANY($2) AND NOT id = ANY($3::text[])
+          ORDER BY #{SUBSCRIPTION_DISTINCT_ORDER_SQL}
+          SQL
+        prefs.shorts_threshold, ucids, watched, as: ChannelVideo
       )
-      videos = [] of ChannelVideo
-
-      sort_channel_videos_by_published_desc!(notifications)
-
-      case user.preferences.sort
-      when "alphabetically"
-        notifications.sort_by!(&.title)
-      when "alphabetically - reverse"
-        notifications.sort_by!(&.title).reverse!
-      when "channel name"
-        notifications.sort_by!(&.author)
-      when "channel name - reverse"
-        notifications.sort_by!(&.author).reverse!
-      end
-
-      notifications = notifications[offset, limit]? || [] of ChannelVideo
-
-      return videos, notifications, notifications.size
-    end
-
-    if user.preferences.latest_only
-      if user.preferences.unseen_only
-        videos = PG_DB.query_all(
-          "SELECT DISTINCT ON (ucid) * FROM #{channel_videos_with_length} WHERE ucid = ANY($1) AND NOT id = ANY($2) ORDER BY #{SUBSCRIPTION_DISTINCT_ORDER_SQL}",
-          user.subscriptions, user.watched, as: ChannelVideo
-        )
-      else
-        videos = PG_DB.query_all("SELECT DISTINCT ON (ucid) * FROM #{channel_videos_with_length} WHERE ucid = ANY($1) ORDER BY #{SUBSCRIPTION_DISTINCT_ORDER_SQL}", user.subscriptions, as: ChannelVideo)
-      end
-
-      sort_channel_videos_by_published_desc!(videos)
-      videos.reject! { |video| short_form_video?(video, shorts_threshold) }
     else
-      if user.preferences.unseen_only
-        videos = PG_DB.query_all(
-          "SELECT * FROM #{channel_videos_with_length} WHERE ucid = ANY($1) AND NOT id = ANY($2) AND (length_seconds = 0 OR length_seconds > $3) ORDER BY #{SUBSCRIPTION_ORDER_SQL} LIMIT $4 OFFSET $5",
-          user.subscriptions, user.watched, shorts_threshold, limit, offset, as: ChannelVideo
-        )
-      else
-        videos = PG_DB.query_all(
-          "SELECT * FROM #{channel_videos_with_length} WHERE ucid = ANY($1) AND (length_seconds = 0 OR length_seconds > $2) ORDER BY #{SUBSCRIPTION_ORDER_SQL} LIMIT $3 OFFSET $4",
-          user.subscriptions, shorts_threshold, limit, offset, as: ChannelVideo
-        )
-      end
+      videos = PG_DB.query_all(
+        <<-SQL,
+          SELECT * FROM #{source}
+          WHERE ucid = ANY($2) AND NOT id = ANY($3::text[])
+          ORDER BY #{SUBSCRIPTION_ORDER_SQL}
+          LIMIT $4 OFFSET $5
+          SQL
+        prefs.shorts_threshold, ucids, watched, limit, offset, as: ChannelVideo
+      )
     end
 
-    case user.preferences.sort
-    when "published - reverse"
-      sort_channel_videos_by_published_asc!(videos)
-    when "alphabetically"
-      videos.sort_by!(&.title)
-    when "alphabetically - reverse"
-      videos.sort_by!(&.title).reverse!
-    when "channel name"
-      videos.sort_by!(&.author)
-    when "channel name - reverse"
-      videos.sort_by!(&.author).reverse!
-    end
-
-    if user.preferences.latest_only
+    apply_subscription_sort!(videos, prefs.sort)
+    if prefs.latest_only
       videos = videos[offset, limit]? || [] of ChannelVideo
     end
-
     page_size = videos.size
-
-    notifications = Invidious::Database::Users.select_notifications(user)
-    notifications = videos.select { |v| notifications.includes? v.id }
-    videos = videos - notifications
-
-    return videos, notifications, page_size
+    notifications = videos.select { |video| notification_ids.includes?(video.id) }
+    return videos - notifications, notifications, page_size
   end
 end

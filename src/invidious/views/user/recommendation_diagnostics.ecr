@@ -82,7 +82,7 @@
                     <tbody>
                     <% top_items.each do |item| %>
                         <% score = item.score_breakdown %>
-                        <% parts = {"cooccurrence" => score.cooccurrence, "recency" => score.seed_recency, "freshness" => score.freshness, "locale" => score.locale_match, "region" => score.region_match, "popularity" => score.popularity, "feedback" => score.feedback, "semantic" => score.semantic_affinity, "diversity" => score.diversity_penalty, "jitter" => score.jitter}.reject { |_, value| value == 0 } %>
+                        <% parts = {"cooccurrence" => score.cooccurrence, "recency" => score.seed_recency, "freshness" => score.freshness, "locale" => score.locale_match, "region" => score.region_match, "popularity" => score.popularity, "feedback" => score.feedback, "semantic" => score.semantic_affinity, "discovery" => score.discovery_boost, "interest penalty" => score.interest_penalty, "fallback" => score.fallback_boost, "diversity" => score.diversity_penalty, "jitter" => score.jitter}.reject { |_, value| value == 0 } %>
                         <tr>
                             <td><a href="/watch?v=<%= item.id %>"><%= HTML.escape(item.title) %></a><small><%= HTML.escape(item.author) %></small></td>
                             <td><span class="diagnostics-source"><%= HTML.escape(item.source.gsub('_', ' ')) %></span></td>

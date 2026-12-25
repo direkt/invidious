@@ -10,16 +10,13 @@
     function getOrCreateUUID() {
         var existing = helpers.storage.get(UUID_KEY);
         if (typeof existing === 'string' && existing.length >= 30) return existing;
-        // RFC4122 v4 (best-effort, browser crypto preferred).
-        var uuid;
-        if (window.crypto && window.crypto.randomUUID) {
-            uuid = window.crypto.randomUUID().replace(/-/g, '') +
-                   window.crypto.randomUUID().replace(/-/g, '');
-        } else {
-            var bytes = new Array(32);
-            for (var i = 0; i < 32; i++) bytes[i] = Math.floor(Math.random() * 256);
-            uuid = bytes.map(function (b) { return (b + 0x100).toString(16).slice(1); }).join('');
-        }
+        // 32 random bytes as hex. The ID acts as a private credential, so it must
+        // come from a CSPRNG. getRandomValues (unlike randomUUID) is also available
+        // in insecure contexts, i.e. when the instance is served over plain HTTP.
+        if (!window.crypto || !window.crypto.getRandomValues) return null;
+        var bytes = window.crypto.getRandomValues(new Uint8Array(32));
+        var uuid = '';
+        for (var i = 0; i < bytes.length; i++) uuid += (bytes[i] + 0x100).toString(16).slice(1);
         helpers.storage.set(UUID_KEY, uuid);
         return uuid;
     }
@@ -81,9 +78,10 @@
             return;
         }
 
-        lastSubmitAt = now;
-
         var uuid = getOrCreateUUID();
+        if (!uuid) { setStatus('Secure random generator unavailable', true); return; }
+
+        lastSubmitAt = now;
         var url = API_BASE + '/api/skipSegments';
         var payload = {
             videoID: videoId,
@@ -114,7 +112,7 @@
                     if (typeof sponsorBlockSegments !== 'undefined') sponsorBlockSegments = [];
                     if (typeof sponsorBlockReady !== 'undefined') sponsorBlockReady = false;
                     if (typeof sponsorBlockInitialized !== 'undefined') sponsorBlockInitialized = false;
-                    setupSponsorBlock();
+                    setupSponsorBlock(true);
                 }
             } else {
                 res.text().then(function (body) {

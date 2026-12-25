@@ -35,7 +35,7 @@ module Invidious::Routes::PreferencesRoute
     sponsor_block_auto_skip = sponsor_block_auto_skip == "on"
 
     sponsor_block_categories = [] of String
-    {"sponsor", "intro", "outro", "interaction", "selfpromo", "music_offtopic", "preview", "filler", "exclusive_access", "poi_highlight"}.each do |category|
+    {"sponsor", "intro", "outro", "interaction", "selfpromo", "music_offtopic", "preview", "filler"}.each do |category|
       checked = env.params.body["sponsor_block_categories[#{category}]"]?.try &.as(String)
       sponsor_block_categories << category if checked == "on"
     end

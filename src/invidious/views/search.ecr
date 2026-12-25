@@ -14,6 +14,7 @@
 
 
 <%- if items.empty? -%>
+<%= page_nav_html %>
 <div class="h-box no-results-error">
     <div>
         <%= I18n.translate(locale, "search_message_no_results") %><br/><br/>
@@ -21,6 +22,7 @@
         <%= I18n.translate(locale, "search_message_use_another_instance", redirect_url) %>
     </div>
 </div>
+<%= page_nav_html %>
 <%- else -%>
     <%= rendered "components/items_paginated" %>
 <%- end -%>

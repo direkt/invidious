@@ -542,6 +542,7 @@ module Invidious::Routes::Feeds
           live_now:           video.live_now,
           premiere_timestamp: video.premiere_timestamp,
           views:              video.views,
+          is_short:           ChannelVideo.short_entry?(entry, id),
         })
 
         upsert_result = Invidious::Database::ChannelVideos.insert(video, with_premiere_timestamp: true)

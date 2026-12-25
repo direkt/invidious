@@ -45,6 +45,7 @@ we're going to need to do it here in order to allow for translations.
 
 <% end %>
 
+<% ignore_watch = user && preferences.use_watch_history_for_recommendations && Invidious::Database::RecommendationFeedback.ignored?(user.email, video.id) %>
 <script id="video_data" type="application/json">
 <%=
 {
@@ -72,7 +73,7 @@ we're going to need to do it here in order to allow for translations.
     "projection_type" => video.projection_type,
     "local_disabled" => CONFIG.disabled?("local"),
     "live_now" => video.live_now,
-    "recommendation_tracking" => !user.nil? && preferences.use_watch_history_for_recommendations,
+    "recommendation_tracking" => !user.nil? && preferences.use_watch_history_for_recommendations && !ignore_watch,
     "recommendation_csrf_token" => URI.encode_www_form(env.get?("csrf_token").try &.as(String) || "")
 }.to_pretty_json
 %>
@@ -90,6 +91,7 @@ we're going to need to do it here in order to allow for translations.
     <div id="sponsor_block_skip_notice"
          class="sponsor-block-skip-notice"
          data-skip-message="<%= HTML.escape(I18n.translate(locale, "watch_sponsor_block_skip_notice")) %>"
+         data-unskip-label="<%= HTML.escape(I18n.translate(locale, "watch_sponsor_block_unskip")) %>"
          role="status"
          aria-live="polite">
     </div>
@@ -164,7 +166,7 @@ we're going to need to do it here in order to allow for translations.
                 <a id="link-iv-embed" data-base-url="<%= link_iv_embed %>" href="<%= link_iv_embed %>"><%= I18n.translate(locale, "videoinfo_invidious_embed_link") %></a>
             </p>
 
-            <% if preferences.sponsor_block %>
+            <% if preferences.sponsor_block && !video.live_now %>
             <details id="sb-submit-widget" style="margin:0.6em 0;">
                 <summary><%= I18n.translate(locale, "Submit a SponsorBlock segment") %></summary>
                 <div style="display:flex; flex-direction:column; gap:0.4em; margin-top:0.4em;">
@@ -213,6 +215,15 @@ we're going to need to do it here in order to allow for translations.
                     <i class="icon ion-md-bookmark-outline"></i>&nbsp;<%= I18n.translate(locale, "Watch later") %>
                 </button>
             </p>
+
+            <% if user && preferences.use_watch_history_for_recommendations %>
+                <form method="post" action="/recommendation_ajax?action=<%= ignore_watch ? "use_watch" : "ignore_watch" %>&amp;id=<%= video.id %>&amp;referer=<%= URI.encode_www_form(env.request.resource) %>">
+                    <input type="hidden" name="csrf_token" value="<%= HTML.escape(env.get("csrf_token").as(String)) %>">
+                    <button class="pure-button pure-button-secondary low-profile" type="submit">
+                        <%= I18n.translate(locale, ignore_watch ? "recommendation_use_watch" : "recommendation_ignore_watch") %>
+                    </button>
+                </form>
+            <% end %>
 
             <p id="annotations">
                 <% if params.annotations %>

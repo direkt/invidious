@@ -19,6 +19,7 @@ module Invidious::Search
     property page : Int32
     property region : String?
     property channel : String = ""
+    property has_next_page : Bool = false
 
     # Flag that indicates if the smart search features have been disabled.
     @inhibit_ssf : Bool = false

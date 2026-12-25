@@ -21,8 +21,14 @@
 
   mode_base_query = [] of String
   mode_base_query << "max_results=#{max_results}" if env.params.query.has_key?("max_results")
+
+  # The address bar is rewritten to this URL (for_you_refresh.js), pinning the
+  # generation so Back/reload after watching a video shows the same feed.
+  canonical_url = base_url
+  canonical_url += "&page=#{page}" if page.to_i > 1
+  canonical_url += "&debug=1" if env.params.query["debug"]? == "1"
 %>
-<section class="for-you-header h-box" aria-labelledby="for-you-heading">
+<section class="for-you-header h-box" aria-labelledby="for-you-heading" data-canonical-url="<%= HTML.escape(canonical_url) %>">
     <div class="for-you-heading-row">
         <div>
             <h1 id="for-you-heading"><%= I18n.translate(locale, "For You") %></h1>
@@ -90,6 +96,9 @@
 </div>
 
 <script src="/js/watched_indicator.js"></script>
+<% if user.preferences.use_watch_history_for_recommendations %>
+    <script src="/js/recommendation_visibility.js?v=<%= ASSET_COMMIT %>"></script>
+<% end %>
 <script src="/js/for_you_refresh.js?v=<%= ASSET_COMMIT %>"></script>
 <script src="/js/recommendation_feedback.js?v=<%= ASSET_COMMIT %>"></script>
 

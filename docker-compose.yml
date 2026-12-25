@@ -25,7 +25,7 @@ services:
         default_user_preferences:
           local: true
           quality: dash
-          quality_dash: 1080p
+          quality_dash: auto
         check_tables: true
         invidious_companion:
         # URL used for the internal communication between invidious and invidious companion
@@ -66,6 +66,8 @@ services:
     environment:
     # Use the key generated in the 2nd step
        - SERVER_SECRET_KEY=${INVIDIOUS_COMPANION_KEY:?Set INVIDIOUS_COMPANION_KEY in .env}
+       # Age-verified account, used ONLY for age-gated videos (served over SABR)
+       - YOUTUBE_SESSION_AGE_GATE_COOKIES=${YOUTUBE_SESSION_AGE_GATE_COOKIES:-}
     restart: unless-stopped
     # Uncomment only if you have configured "public_url" for Invidious companion
     # Or if you want to use Invidious companion as an API in your program.

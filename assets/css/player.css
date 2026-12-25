@@ -289,6 +289,27 @@ video.video-js {
   opacity: 1;
 }
 
+.sponsor-block-unskip {
+  margin-left: 0.7rem;
+  padding: 0.1rem 0.6rem;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 0.3rem;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Only clickable while the notice is visible, so it never blocks the player. */
+.sponsor-block-skip-notice.active .sponsor-block-unskip {
+  pointer-events: auto;
+}
+
+.sponsor-block-unskip:hover,
+.sponsor-block-unskip:focus {
+  background: rgba(255, 255, 255, 0.2);
+}
+
 .mobile-operations-bar {
   display: flex;
   position: absolute;

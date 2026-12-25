@@ -21,6 +21,13 @@ struct ChannelVideo
   property live_now : Bool = false
   property premiere_timestamp : Time? = nil
   property views : Int64? = nil
+  property is_short : Bool = false
+
+  # The Atom link identifies Shorts even when the channel tabs lack a duration.
+  def self.short_entry?(entry : XML::Node, video_id : String) : Bool
+    links = entry.xpath_nodes("atom:link[@rel='alternate' or not(@rel)]/@href", {"atom" => "http://www.w3.org/2005/Atom"})
+    links.any? { |link| URI.parse(link.content).path.rstrip('/') == "/shorts/#{video_id}" }
+  end
 
   def to_json(locale, json : JSON::Builder)
     json.object do
@@ -213,7 +220,7 @@ module Invidious::Channels::Channels
     return channel.not_nil!
   end
 
-  private def insert_channel_video(video : SearchVideo)
+  private def insert_channel_video(video : SearchVideo, *, is_short : Bool = false)
     channel_video = ChannelVideo.new({
       id:                 video.id,
       title:              video.title,
@@ -225,6 +232,7 @@ module Invidious::Channels::Channels
       live_now:           video.badges.live_now?,
       premiere_timestamp: video.premiere_timestamp,
       views:              video.views,
+      is_short:           is_short,
     })
 
     upsert_result = Invidious::Database::ChannelVideos.insert(channel_video, with_premiere_timestamp: true)
@@ -245,6 +253,15 @@ module Invidious::Channels::Channels
     return video
   end
 
+  private def fetch_channel_shorts(channel, ucid : String)
+    items, _ = IV::Channel::Tabs.get_shorts(channel)
+    shorts = items.select(SearchVideo)
+    # The tab extends beyond the RSS window. Even undated entries can identify
+    # older uploads already stored with a reliable publication date.
+    Invidious::Database::ChannelVideos.mark_shorts(ucid, shorts.map(&.id))
+    shorts
+  end
+
   private def fetch_innertube_videos(channel : AboutChannel, pull_all_videos : Bool)
     videos, continuation = IV::Channel::Tabs.get_videos(channel)
 
@@ -255,18 +272,13 @@ module Invidious::Channels::Channels
         insert_channel_video(video)
       end
 
-    # Also fetch the first page of shorts so they get proper duration
-    shorts, _ = IV::Channel::Tabs.get_shorts(channel)
+    fetch_channel_shorts(channel, channel.ucid).each do |video|
+      # Shorts without a trustworthy publication date pollute subscription ordering.
+      next if video.published == Time.unix(0)
 
-    shorts
-      .select(SearchVideo)
-      .each do |video|
-        # Shorts without a trustworthy publication date pollute subscription ordering.
-        next if video.published == Time.unix(0)
-
-        video = normalize_channel_video(video, channel)
-        insert_channel_video(video)
-      end
+      video = normalize_channel_video(video, channel)
+      insert_channel_video(video, is_short: true)
+    end
 
     if pull_all_videos
       loop do
@@ -346,7 +358,9 @@ module Invidious::Channels::Channels
       videos, continuation = IV::Channel::Tabs.get_videos(channel)
 
       LOGGER.trace("fetch_channel: #{ucid} : Downloading channel shorts page")
-      shorts, _ = IV::Channel::Tabs.get_shorts(channel)
+      shorts = fetch_channel_shorts(channel, ucid)
+      videos_by_id = videos.select(SearchVideo).index_by(&.id)
+      shorts_by_id = shorts.index_by(&.id)
 
       LOGGER.trace("fetch_channel: #{ucid} : Extracting videos from channel RSS feed")
       rss.xpath_nodes("//default:feed/default:entry", namespaces).each do |entry|
@@ -367,16 +381,11 @@ module Invidious::Channels::Channels
           .xpath_node("media:group/media:community/media:statistics", namespaces)
           .try &.["views"]?.try &.to_i64? || 0_i64
 
-        channel_video = videos
-          .select(SearchVideo)
-          .select(&.id.== video_id)[0]?
-
-        # If not found in the videos tab, check the shorts tab
-        if channel_video.nil?
-          channel_video = shorts
-            .select(SearchVideo)
-            .select(&.id.== video_id)[0]?
-        end
+        channel_video = videos_by_id[video_id]?
+        short = shorts_by_id[video_id]?
+        # Undated Shorts lockups contain a placeholder duration of 60 seconds.
+        # Never overwrite a real duration with it.
+        channel_video ||= short if short && short.published != Time.unix(0)
 
         length_seconds = channel_video.try &.length_seconds
         length_seconds ||= 0
@@ -397,6 +406,7 @@ module Invidious::Channels::Channels
           live_now:           live_now,
           premiere_timestamp: premiere_timestamp,
           views:              views,
+          is_short:           !short.nil? || ChannelVideo.short_entry?(entry, video_id),
         })
 
         LOGGER.trace("fetch_channel: #{ucid} : video #{video_id} : Updating or inserting video")
@@ -432,6 +442,7 @@ module Invidious::Channels::Channels
               live_now:           video.badges.live_now?,
               premiere_timestamp: video.premiere_timestamp,
               views:              video.views,
+              is_short:           false,
             })
 
             # We are notified of Red videos elsewhere (PubSub), which includes a correct published date,

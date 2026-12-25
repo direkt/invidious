@@ -4,20 +4,32 @@ module Invidious::Routes::API::V1::Videos
   private INTERNET_ARCHIVE_URL             = URI.parse("https://archive.org")
   private CHARS_SAFE                       = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
   private SPONSORBLOCK_API_URL             = URI.parse("https://sponsor.ajay.app")
-  private SPONSORBLOCK_CATEGORIES          = %w[sponsor intro outro interaction selfpromo music_offtopic preview filler exclusive_access poi_highlight]
+  private SPONSORBLOCK_CATEGORIES          = %w[sponsor intro outro interaction selfpromo music_offtopic preview filler]
+  private SPONSORBLOCK_CONNECT_TIMEOUT     = 5.seconds
+  private SPONSORBLOCK_READ_TIMEOUT        = 10.seconds
+  private SPONSORBLOCK_CACHE_TTL           = 10.minutes
+  private SPONSORBLOCK_CACHE_MAX_ENTRIES   = 500
   private LIVE_STORYBOARD_INTERVAL_SECONDS = 5.0
   private LIVE_STORYBOARD_CACHE_TTL        = 30.seconds
   private LIVE_STORYBOARD_WINDOW_SECONDS   = 30.minutes.total_seconds.to_i
   private LIVE_STORYBOARD_MAX_IMAGES       = 16_777_216
   @@live_storyboard_image_cache = {} of String => {Int32, Time}
+  @@sponsorblock_cache = {} of String => {String, Time}
 
   private def self.current_host_url(env) : String
-    return HOST_URL if !HOST_URL.empty?
+    # Prefer the host the client actually used, so storyboard URLs stay
+    # same-origin (CSP img-src 'self') whether the instance is reached by
+    # IP, hostname or a reverse proxy. Fall back to the configured domain.
+    host = env.request.headers["X-Forwarded-Host"]?.try &.split(',').first.strip
+    host ||= env.request.headers["Host"]?
+
+    if host.nil? || host.empty?
+      return HOST_URL if !HOST_URL.empty?
+      host = "127.0.0.1:#{Kemal.config.port}"
+    end
 
     scheme = env.request.headers["X-Forwarded-Proto"]?.try &.split(',').first.strip
     scheme ||= (CONFIG.https_only || Kemal.config.ssl) ? "https" : "http"
-
-    host = env.request.headers["Host"]? || "127.0.0.1:#{Kemal.config.port}"
 
     "#{scheme}://#{host}"
   end
@@ -503,22 +515,60 @@ module Invidious::Routes::API::V1::Videos
       .select { |category| SPONSORBLOCK_CATEGORIES.includes?(category) }
     return "[]" if categories.empty?
 
+    # `refresh=1` skips the cached copy, e.g. right after submitting a segment.
+    cache_key = sponsorblock_cache_key(id, categories)
+    unless env.params.query["refresh"]? == "1"
+      if cached = sponsorblock_cache_get(cache_key)
+        return cached
+      end
+    end
+
     uri = sponsorblock_request_url(id, categories)
 
     begin
-      response = HTTP::Client.get(uri)
+      client = HTTP::Client.new(uri)
+      client.connect_timeout = SPONSORBLOCK_CONNECT_TIMEOUT
+      client.read_timeout = SPONSORBLOCK_READ_TIMEOUT
+      begin
+        response = client.get(uri.request_target)
+      ensure
+        client.close
+      end
     rescue
       return Errors.error_json(502, "Unable to reach SponsorBlock")
     end
 
     case response.status_code
     when 200
-      return response.body.empty? ? "[]" : response.body
+      return sponsorblock_cache_put(cache_key, response.body.empty? ? "[]" : response.body)
     when 404
-      return "[]"
+      # SponsorBlock answers 404 when a video has no segments.
+      return sponsorblock_cache_put(cache_key, "[]")
     else
       return Errors.error_json(response.status_code, response.body.empty? ? "Unable to fetch SponsorBlock data" : response.body)
     end
+  end
+
+  def self.sponsorblock_cache_key(id : String, categories : Array(String)) : String
+    "#{id}:#{categories.sort.join(',')}"
+  end
+
+  def self.sponsorblock_cache_get(key : String, now : Time = Time.utc) : String?
+    if cached = @@sponsorblock_cache[key]?
+      body, stored_at = cached
+      return body if now - stored_at < SPONSORBLOCK_CACHE_TTL
+      @@sponsorblock_cache.delete(key)
+    end
+    nil
+  end
+
+  def self.sponsorblock_cache_put(key : String, body : String, now : Time = Time.utc) : String
+    if @@sponsorblock_cache.size >= SPONSORBLOCK_CACHE_MAX_ENTRIES && !@@sponsorblock_cache.has_key?(key)
+      @@sponsorblock_cache.reject! { |_, entry| now - entry[1] >= SPONSORBLOCK_CACHE_TTL }
+      @@sponsorblock_cache.clear if @@sponsorblock_cache.size >= SPONSORBLOCK_CACHE_MAX_ENTRIES
+    end
+    @@sponsorblock_cache[key] = {body, now}
+    body
   end
 
   def self.sponsorblock_request_url(id : String, categories : Array(String)) : URI

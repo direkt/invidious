@@ -939,9 +939,11 @@ private module Parsers
 
       title = item_contents.dig("overlayMetadata", "primaryText", "content").as_s
 
-      view_count = short_text_to_number(
-        item_contents.dig("overlayMetadata", "secondaryText", "content").as_s
-      )
+      # Shorts can omit the view count or put it in the second metadata row.
+      # Keep the video ID for subscription filtering in either case.
+      view_count_text = item_contents.dig?("overlayMetadata", "secondaryText", "content") ||
+                        item_contents.dig?("overlayMetadata", "secondRow", "metadataParts", 0, "text", "content")
+      view_count = short_text_to_number(view_count_text.try(&.as_s?) || "")
 
       # Approximate to one minute, as "shorts" generally don't exceed that.
       # NOTE: The actual duration is not provided by Youtube anymore.
@@ -1113,8 +1115,11 @@ private module Extractors
       raw_items = [] of Array(JSON::Any)
 
       target.dig("primaryContents", "sectionListRenderer", "contents").as_a.each do |node|
-        if node = node["itemSectionRenderer"]?
-          raw_items << node["contents"].as_a
+        if section = node["itemSectionRenderer"]?
+          raw_items << section["contents"].as_a
+        else
+          # Continuation renderers are siblings of the result sections.
+          raw_items << [node]
         end
       end
 

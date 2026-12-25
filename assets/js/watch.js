@@ -22,6 +22,16 @@ var sponsorBlockInitialized = false;
 var sponsorBlockSkipNotice = document.getElementById('sponsor_block_skip_notice');
 var sponsorBlockSkipNoticeTimeout = null;
 
+function hideSponsorBlockSkipNotice() {
+    if (sponsorBlockSkipNoticeTimeout) {
+        clearTimeout(sponsorBlockSkipNoticeTimeout);
+        sponsorBlockSkipNoticeTimeout = null;
+    }
+    if (sponsorBlockSkipNotice) {
+        sponsorBlockSkipNotice.classList.remove('active');
+    }
+}
+
 function showSponsorBlockSkipNotice(category) {
     if (!sponsorBlockSkipNotice) {
         return;
@@ -35,15 +45,22 @@ function showSponsorBlockSkipNotice(category) {
     }
 
     sponsorBlockSkipNotice.textContent = message;
+
+    var unskipButton = document.createElement('button');
+    unskipButton.type = 'button';
+    unskipButton.className = 'sponsor-block-unskip';
+    unskipButton.textContent = sponsorBlockSkipNotice.dataset.unskipLabel || 'Unskip';
+    unskipButton.addEventListener('click', sponsorBlockUnskip);
+    sponsorBlockSkipNotice.appendChild(unskipButton);
+
     sponsorBlockSkipNotice.classList.add('active');
 
     if (sponsorBlockSkipNoticeTimeout) {
         clearTimeout(sponsorBlockSkipNoticeTimeout);
     }
 
-    sponsorBlockSkipNoticeTimeout = setTimeout(function () {
-        sponsorBlockSkipNotice.classList.remove('active');
-    }, 1800);
+    // Long enough to reach the Unskip button.
+    sponsorBlockSkipNoticeTimeout = setTimeout(hideSponsorBlockSkipNotice, 5000);
 }
 
 function next_video() {
@@ -70,17 +87,19 @@ function continue_autoplay(event) {
     }
 }
 
-function setupSponsorBlock() {
+function setupSponsorBlock(forceRefresh) {
     if (sponsorBlockInitialized) {
         return;
     }
 
     sponsorBlockInitialized = true;
-    if (!video_data.sponsor_block) {
+    // Segments are timed against a finished video, so they mean nothing on a live stream.
+    if (!video_data.sponsor_block || video_data.live_now) {
         return;
     }
 
-    helpers.xhr('GET', '/api/v1/sponsors/' + video_data.id, {retries: 3, entity_name: 'sponsor segments'}, {
+    var url = '/api/v1/sponsors/' + video_data.id + (forceRefresh ? '?refresh=1' : '');
+    helpers.xhr('GET', url, {retries: 3, entity_name: 'sponsor segments'}, {
         on200: function (response) {
             var segments = Array.isArray(response) ? response : response.segments;
             if (!Array.isArray(segments)) {
@@ -125,6 +144,8 @@ function setupSponsorBlock() {
             sponsorBlockReady = true;
             player.off('timeupdate', sponsorBlockTimeUpdate);
             player.on('timeupdate', sponsorBlockTimeUpdate);
+            player.off('seeking', sponsorBlockSeeking);
+            player.on('seeking', sponsorBlockSeeking);
             renderSponsorBlockMarkers();
         },
         onNon200: function (xhr) {},
@@ -145,7 +166,13 @@ var sponsorBlockCategoryColors = {
 };
 
 function renderSponsorBlockMarkers() {
-    if (!sponsorBlockReady || sponsorBlockSegments.length === 0) return;
+    if (!sponsorBlockReady) return;
+
+    // Remove any previous markers (e.g. after a reload that returned nothing)
+    var previous = document.querySelectorAll('.vjs-progress-holder .iv-sb-marker');
+    for (var i = 0; i < previous.length; i++) previous[i].remove();
+
+    if (sponsorBlockSegments.length === 0) return;
 
     function draw() {
         var duration = player.duration();
@@ -153,10 +180,6 @@ function renderSponsorBlockMarkers() {
 
         var holder = document.querySelector('.vjs-progress-holder');
         if (!holder) return false;
-
-        // Remove any previous markers (e.g. after reload)
-        var previous = holder.querySelectorAll('.iv-sb-marker');
-        for (var i = 0; i < previous.length; i++) previous[i].remove();
 
         sponsorBlockSegments.forEach(function (segment) {
             var start = Math.max(0, segment.start);
@@ -189,6 +212,12 @@ function renderSponsorBlockMarkers() {
     }
 }
 
+var SPONSOR_BLOCK_SKIP_TOLERANCE = 0.25;
+var sponsorBlockLastTime = null;
+var sponsorBlockLastSkip = null;
+var sponsorBlockSkipTarget = null;
+var sponsorBlockUnskipTarget = null;
+
 function sponsorBlockTimeUpdate() {
     if (!video_data.sponsor_block_auto_skip || !sponsorBlockReady || sponsorBlockSegments.length === 0) {
         return;
@@ -199,18 +228,93 @@ function sponsorBlockTimeUpdate() {
         return;
     }
 
+    var duration = player.duration();
+    var hasDuration = isFinite(duration) && duration > 0;
+
+    // A segment the viewer chose to watch is skippable again once playback leaves it.
+    sponsorBlockSegments.forEach(function (segment) {
+        if (segment.ignored && !sponsorBlockSegmentContains(segment, currentTime)) {
+            segment.ignored = false;
+        }
+    });
+
     for (var i = 0; i < sponsorBlockSegments.length; i++) {
         var segment = sponsorBlockSegments[i];
-        if (currentTime >= segment.end) {
+        if (segment.ignored) {
             continue;
         }
 
-        if (currentTime >= segment.start && currentTime < segment.end) {
+        // Segments may end slightly past the real duration. Seeking there gets
+        // clamped back inside the segment, which would re-trigger the skip on
+        // every timeupdate, so clamp the target and treat "already at the
+        // target" as done.
+        var end = hasDuration ? Math.min(segment.end, duration) : segment.end;
+        if (currentTime >= end - SPONSOR_BLOCK_SKIP_TOLERANCE) {
+            continue;
+        }
+
+        if (currentTime >= segment.start) {
+            sponsorBlockLastSkip = {segment: segment, from: currentTime};
+            sponsorBlockSkipTarget = end;
             showSponsorBlockSkipNotice(segment.category);
-            player.currentTime(segment.end);
+            player.currentTime(end);
         }
         break;
     }
+
+    sponsorBlockLastTime = currentTime;
+}
+
+function sponsorBlockSegmentContains(segment, time) {
+    return time >= segment.start && time < segment.end;
+}
+
+function sponsorBlockIgnoreSegmentsAt(time) {
+    sponsorBlockSegments.forEach(function (segment) {
+        if (sponsorBlockSegmentContains(segment, time)) {
+            segment.ignored = true;
+        }
+    });
+}
+
+// Seeking backwards into a segment (or pressing Unskip) means the viewer wants
+// to watch it, so leave it alone until playback moves out of it. Seeking
+// forwards into a segment still skips, as that is rarely on purpose.
+function sponsorBlockSeeking() {
+    if (!video_data.sponsor_block_auto_skip || !sponsorBlockReady) {
+        return;
+    }
+
+    var target = player.currentTime();
+    if (target === null || isNaN(target)) {
+        return;
+    }
+
+    var isOwnSkip = sponsorBlockSkipTarget !== null && Math.abs(target - sponsorBlockSkipTarget) < 0.5;
+    var isUnskip = sponsorBlockUnskipTarget !== null && Math.abs(target - sponsorBlockUnskipTarget) < 0.5;
+    var isBackwards = sponsorBlockLastTime !== null && target < sponsorBlockLastTime;
+    sponsorBlockSkipTarget = null;
+    sponsorBlockUnskipTarget = null;
+
+    if (isUnskip || (!isOwnSkip && isBackwards)) {
+        sponsorBlockIgnoreSegmentsAt(target);
+    }
+
+    sponsorBlockLastTime = target;
+}
+
+function sponsorBlockUnskip() {
+    var lastSkip = sponsorBlockLastSkip;
+    if (!lastSkip) {
+        return;
+    }
+
+    sponsorBlockLastSkip = null;
+    lastSkip.segment.ignored = true;
+    sponsorBlockIgnoreSegmentsAt(lastSkip.from);
+    sponsorBlockUnskipTarget = lastSkip.from;
+    hideSponsorBlockSkipNotice();
+    player.currentTime(lastSkip.from);
 }
 
 function get_playlist(plid) {

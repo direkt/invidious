@@ -8,7 +8,8 @@ module Invidious::Search::Processors
     client_config = YoutubeAPI::ClientConfig.new(region: query.region)
     initial_data = YoutubeAPI.search(query.text, search_params, client_config: client_config)
 
-    items, _ = extract_items(initial_data)
+    items, continuation = extract_items(initial_data)
+    query.has_next_page = !continuation.nil?
     items.reject!(Category)
     items.reject! { |item| item.is_a?(SearchVideo) && short_form_video?(item) }
     return items
@@ -32,7 +33,8 @@ module Invidious::Search::Processors
     continuation = Invidious::Search::CToken.produce_channel_search_continuation(ucid, query.text, query.page)
     response_json = YoutubeAPI.browse(continuation)
 
-    items, _ = extract_items(response_json, "", ucid)
+    items, continuation = extract_items(response_json, "", ucid)
+    query.has_next_page = !continuation.nil?
     items.reject!(Category)
     items.reject! { |item| item.is_a?(SearchVideo) && short_form_video?(item) }
     return items
@@ -40,22 +42,16 @@ module Invidious::Search::Processors
 
   # Search inside of user subscriptions
   def subscriptions(query : Query, user : Invidious::User) : Array(ChannelVideo)
-    view_name = "subscriptions_#{sha256(user.email)}"
-
     videos = PG_DB.query_all(<<-SQL,
-      SELECT id,title,published,updated,ucid,author,length_seconds
-      FROM (
-        SELECT *,
-        to_tsvector(#{view_name}.title) ||
-        to_tsvector(#{view_name}.author)
-        as document
-        FROM #{view_name}
-      ) v_search WHERE v_search.document @@ plainto_tsquery($1) LIMIT 20 OFFSET $2;
+      SELECT * FROM #{Invidious::User::Users.subscription_videos_sql(user)}
+      WHERE (to_tsvector(title) || to_tsvector(author)) @@ plainto_tsquery($2)
+      LIMIT 20 OFFSET $3
       SQL
-      query.text, (query.page - 1) * 20,
+      user.preferences.shorts_threshold, query.text, (query.page - 1) * 20,
       as: ChannelVideo
     )
 
-    return videos.reject { |video| short_form_video?(video, user.preferences.shorts_threshold) }
+    query.has_next_page = videos.size >= 20
+    return videos
   end
 end

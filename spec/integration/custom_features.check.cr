@@ -7,6 +7,10 @@ require "../invidious/user/preferences_spec"
 require "../../src/invidious/user/user"
 require "../../src/invidious/user/converters"
 require "../../src/invidious/user/users"
+require "../../src/invidious/search/filters"
+require "../../src/invidious/search/query"
+require "../../src/invidious/search/processors"
+require "../../src/invidious/database/channels"
 require "../../src/invidious/database/users"
 require "../../src/invidious/database/sessions"
 require "../../src/invidious/database/nonces"
@@ -157,6 +161,91 @@ Spectator.describe "Custom database features" do
     expect(videos).to be_empty
     expect(notifications).to be_empty
     expect(count).to eq(0)
+  end
+
+  it "recognizes newly identified Shorts in stale views and preserves the flag across refreshes" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user(Preferences.from_json(%({"shorts_threshold":60})))
+    Invidious::Database::Users.insert(user)
+    PG_DB.exec("INSERT INTO channel_videos VALUES ('short', 'Upload', now(), now(), 'channel-a', 'Author', 0, false, NULL, 100)")
+    PG_DB.exec("INSERT INTO channel_videos VALUES ('regular', 'Upload', now() - interval '1 hour', now(), 'channel-a', 'Author', 650, false, NULL, 100)")
+    PG_DB.exec("CREATE MATERIALIZED VIEW subscriptions_#{sha256(user.email)} AS SELECT * FROM channel_videos")
+
+    short = Invidious::Database::ChannelVideos.select(["short"]).first
+    short.is_short = true
+    expect(Invidious::Database::ChannelVideos.insert(short).feed_updated?).to be_true
+    expect(Invidious::User::Users.get_subscription_feed(user, 1)[0].map(&.id)).to eq(["regular"])
+
+    short.is_short = false
+    short.length_seconds = 130
+    Invidious::Database::ChannelVideos.insert(short, with_premiere_timestamp: true)
+    stored = Invidious::Database::ChannelVideos.select(["short"]).first
+    expect(stored.is_short).to be_true
+    expect(stored.length_seconds).to eq(130)
+    expect(Invidious::User::Users.get_subscription_feed(user)[0].map(&.id)).to eq(["regular"])
+    expect(Invidious::User::Users.get_trending_subscription_feed(user).map(&.id)).to eq(["regular"])
+    query = Invidious::Search::Query.new(HTTP::Params.parse("q=Upload"), Invidious::Search::Query::Type::Subscriptions)
+    expect(Invidious::Search::Processors.subscriptions(query, user).map(&.id)).to eq(["regular"])
+
+    user.preferences = Preferences.from_json(%({"shorts_threshold":0}))
+    expect(Invidious::User::Users.get_subscription_feed(user)[0].map(&.id)).to eq(["short", "regular"])
+  end
+
+  it "backfills Shorts from the channel tab without inventing dates or durations" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user
+    Invidious::Database::Users.insert(user)
+    PG_DB.exec("INSERT INTO channel_videos VALUES ('older', 'Upload', now(), now(), 'channel-a', 'Author', 130, false, NULL, 100)")
+    original = Invidious::Database::ChannelVideos.select(["older"]).first
+    Invidious::Database::ChannelVideos.mark_shorts("channel-b", ["older"])
+    expect(Invidious::Database::ChannelVideos.select(["older"]).first.is_short).to be_false
+    Invidious::Database::ChannelVideos.mark_shorts("channel-a", ["older", "missing"])
+    rows = Invidious::Database::ChannelVideos.select(["older", "missing"])
+    expect(rows.size).to eq(1)
+    expect(rows.first.is_short).to be_true
+    expect(rows.first.published).to eq(original.published)
+    expect(rows.first.length_seconds).to eq(130)
+    expect(PG_DB.query_one("SELECT feed_needs_update FROM users WHERE email = $1", user.email, as: Bool)).to be_true
+  end
+
+  it "filters before pagination and latest selection across groups, fallback and notifications" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user(Preferences.from_json(%({"shorts_threshold":300})))
+    user.notifications = ["short", "brief", "regular"]
+    Invidious::Database::Users.insert(user)
+    PG_DB.exec(<<-SQL)
+      INSERT INTO channel_videos VALUES
+        ('short', 'Short', now(), now(), 'channel-a', 'Author', 0, false, NULL, 100, true),
+        ('brief', 'Brief', now() - interval '1 minute', now(), 'channel-a', 'Author', 300, false, NULL, 100, false),
+        ('cached', 'Cached', now() - interval '2 minutes', now(), 'channel-a', 'Author', 0, false, NULL, 100, false),
+        ('regular', 'Regular', now() - interval '3 minutes', now(), 'channel-a', 'Author', 301, false, NULL, 100, false),
+        ('unknown', 'Unknown', now() - interval '4 minutes', now(), 'channel-b', 'Author', 0, false, NULL, 100, false),
+        ('live', 'Live', now() - interval '5 minutes', now(), 'channel-b', 'Author', 0, true, NULL, 100, false),
+        ('premiere', 'Premiere', now() - interval '6 minutes', now(), 'channel-b', 'Author', 0, false, now() + interval '1 day', 100, false)
+      SQL
+    PG_DB.exec(%(INSERT INTO videos VALUES ('cached', '{"lengthSeconds":112}', now())))
+
+    # No materialized view yet, so the feed must use the channel table.
+    videos, notifications, count = Invidious::User::Users.get_subscription_feed(user)
+    expect(videos.map(&.id)).to eq(["unknown", "live", "premiere"])
+    expect(notifications.map(&.id)).to eq(["regular"])
+    expect(count).to eq(4)
+    first = Invidious::User::Users.get_grouped_subscription_feed(user, ["channel-a"], 1)
+    expect(first[1].map(&.id)).to eq(["regular"])
+    expect(Invidious::User::Users.get_grouped_subscription_feed(user, ["channel-a"], 1, 2)[2]).to eq(0)
+
+    PG_DB.exec("CREATE MATERIALIZED VIEW subscriptions_#{sha256(user.email)} AS SELECT * FROM channel_videos")
+    user.preferences = Preferences.from_json(%({"latest_only":true,"unseen_only":true,"shorts_threshold":300}))
+    user.watched = ["unknown"]
+    videos, notifications, count = Invidious::User::Users.get_subscription_feed(user)
+    expect(videos.map(&.id)).to eq(["live"])
+    expect(notifications.map(&.id)).to eq(["regular"])
+    expect(count).to eq(2)
+    expect(Invidious::User::Users.get_grouped_subscription_feed(user, ["channel-a"])[1].map(&.id)).to eq(["regular"])
+
+    user.preferences = Preferences.from_json(%({"notifications_only":true,"shorts_threshold":300}))
+    expect(Invidious::User::Users.get_subscription_feed(user)[1].map(&.id)).to eq(["regular"])
+    expect(Invidious::User::Users.get_grouped_subscription_feed(user, ["channel-a"])[1].map(&.id)).to eq(["regular"])
   end
 end
 
@@ -328,5 +417,108 @@ Spectator.describe "Semantic creator diversity" do
     neighbors = Invidious::Database::VideoEmbeddings.select_nearest("test", [] of String, 6)
     expect(neighbors.size).to eq(6)
     expect(neighbors.map(&.channel_id).uniq!.size).to eq(6)
+  end
+end
+
+Spectator.describe "Personalized recommendation data" do
+  before_each do
+    reset_review_database
+    Invidious::Database::Migrator.new(PG_DB).migrate
+  end
+
+  it "scrubs old catalog rows and prevents watch metadata from returning through any source" do
+    card = recommendation_test_item(1)
+    card.seed_video_id = "private-seed"
+    card.seed_title = "private title"
+    card.reason_text = "private explanation"
+    card.source = "history"
+    card.score_breakdown.seed_recency = 90
+    catalog = Invidious::Database::RecommendationCandidates
+    catalog.upsert([card])
+    saved = catalog.select([card.id]).first
+    expect(saved.seed_title).to be_nil
+    expect(saved.score_breakdown.total).to eq(0)
+    PG_DB.exec("UPDATE recommendation_candidates SET item=$1::jsonb", card.to_json)
+    PG_DB.exec("DELETE FROM invidious_migrations WHERE version=20")
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    Invidious::Database::RecommendationCaches.upsert("z", "hash", [card])
+    catalog.sync_sources
+    expect(PG_DB.query_one("SELECT count(*) FROM recommendation_candidates WHERE item ?| ARRAY['source','seed_title','seed_video_id','reason_text','score_breakdown']", as: Int64)).to eq(0_i64)
+    expect(Invidious::Database::RecommendationCaches.select("z").not_nil!.items.first.seed_title).to eq("private title")
+  end
+
+  it "uses enriched public metadata, searches local titles and rewards measured growth" do
+    catalog = Invidious::Database::RecommendationCandidates
+    items = (1..4).map { |i| recommendation_test_item(i, 1) }
+    items.map! do |item|
+      item.views = 250_i64
+      item.title = "Building a telescope"
+      item
+    end
+    catalog.upsert(items)
+    a = items.first
+    info = {"title" => a.title, "author" => a.author, "ucid" => a.ucid, "published" => a.published.to_rfc3339, "lengthSeconds" => 600,
+            "views" => 3000, "description" => "A mirror", "genre" => "Science", "keywords" => ["astronomy"], "subCountText" => "1.5K"}
+    PG_DB.exec("UPDATE recommendation_candidates SET first_observed=now()-interval '4 hours'")
+    PG_DB.exec("INSERT INTO videos VALUES ($1, $2, now())", a.id, info.to_json)
+    catalog.sync_sources
+    pending = Invidious::Database::VideoEmbeddings.select_pending(10).find! { |x| x.video_id == a.id }
+    expect(pending.text).to contain("Science")
+    expect(pending.text).to contain("astronomy")
+    expect(pending.text).to contain("A mirror")
+    expect(catalog.creator_signals([a.id])[a.id]).to eq({true, true})
+    rows = catalog.search(["telescope"], [a.id], [] of String, 60)
+    expect(rows.size).to eq(3)
+    expect(rows.first[0]).to eq(0)
+    expect(catalog.discover([] of String, [] of String, [a.ucid], 60).size).to eq(2)
+    expect(catalog.discover([] of String, [a.ucid], [] of String, 60)).to be_empty
+  end
+
+  it "limits inferred disinterest to visible repeats and lets it expire" do
+    impressions = Invidious::Database::RecommendationImpressions
+    id = recommendation_test_item(1).id
+    impressions.visible("test", [id])
+    impressions.record("test", [id])
+    impressions.visible("test", [id])
+    impressions.visible("test", [id])
+    expect(impressions.ignored_penalties("test")).to be_empty
+    PG_DB.exec("UPDATE recommendation_impressions SET visible_at=now()-interval '2 days'")
+    impressions.record("test", [id])
+    impressions.visible("test", [id])
+    expect(impressions.ignored_penalties("test")[id]).to eq(4)
+    expect(impressions.ignored_penalties("another")).to be_empty
+    PG_DB.exec("UPDATE recommendation_impressions SET visible_at=now()-interval '8 days'")
+    expect(impressions.ignored_penalties("test")).to be_empty
+  end
+
+  it "makes skipped interests reversible, excludes ignored watches and separates evergreen retrieval" do
+    items = (0..40).map { |i| recommendation_test_item(i) }
+    old = items.first
+    old.published_unix = (Time.utc - 365.days).to_unix
+    items[0] = old
+    catalog = Invidious::Database::RecommendationCandidates
+    catalog.upsert(items)
+    items.each_with_index { |_, i| recommendation_test_embedding(i, i == 20 ? 1 : 0) }
+    seeds = Invidious::Database::RecommendationSeeds
+    feedback = Invidious::Database::RecommendationFeedback
+    embeddings = Invidious::Database::VideoEmbeddings
+    seeds.upsert("test", items[5].id, "Seed", nil, nil)
+    feedback.set_video_preference("test", items[5].id, "ignore", true)
+    expect(seeds.select_recent("test")).to be_empty
+    expect(embeddings.taste_profiles("test")).to be_empty
+    feedback.set_video_preference("test", items[5].id, "ignore", false)
+    profiles = embeddings.taste_profiles("test")
+    expect(profiles.size).to eq(1)
+    expect(embeddings.calibration(profiles, [] of String, 60).median).to be_close(1.0, 0.01)
+    expect(embeddings.select_nearest("test", [] of String, 3, evergreen: true).map(&.video_id)).to eq([old.id])
+    ids = [items[1].id, items[20].id]
+    feedback.set_video_preference("test", items[5].id, "less", true)
+    expect(embeddings.topic_penalties("test", ids, false)).to eq({ids.first => 32})
+    feedback.set_video_preference("test", items[5].id, "less", false)
+    expect(embeddings.topic_penalties("test", ids, true)).to be_empty
+    items[3..4].each { |item| seeds.upsert("test", item.id, item.title, nil, nil, watched_seconds: 60, completion: 0.1) }
+    PG_DB.exec("UPDATE recommendation_seeds SET watched_at=now()-interval '2 days'")
+    expect(embeddings.topic_penalties("test", ids, true)[ids.first]).to be > 0
+    expect(embeddings.topic_penalties("test", ids, false)).to be_empty
   end
 end

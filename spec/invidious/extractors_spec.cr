@@ -1,6 +1,54 @@
 require "../parsers_helper.cr"
 
 Spectator.describe "extractors" do
+  it "preserves search continuation tokens outside result sections" do
+    initial_data = JSON.parse(<<-JSON).as_h
+      {
+        "contents": {
+          "twoColumnSearchResultsRenderer": {
+            "primaryContents": {
+              "sectionListRenderer": {
+                "contents": [
+                  {"itemSectionRenderer": {"contents": []}},
+                  {"continuationItemRenderer": {
+                    "continuationEndpoint": {
+                      "continuationCommand": {"token": "next-search-page"}
+                    }
+                  }}
+                ]
+              }
+            }
+          }
+        }
+      }
+      JSON
+
+    items, continuation = extract_items(initial_data)
+
+    expect(items).to be_empty
+    expect(continuation).to eq("next-search-page")
+  end
+
+  it "returns no continuation for the last search page" do
+    initial_data = JSON.parse(<<-JSON).as_h
+      {
+        "contents": {
+          "twoColumnSearchResultsRenderer": {
+            "primaryContents": {
+              "sectionListRenderer": {
+                "contents": [{"itemSectionRenderer": {"contents": []}}]
+              }
+            }
+          }
+        }
+      }
+      JSON
+
+    _, continuation = extract_items(initial_data)
+
+    expect(continuation).to be_nil
+  end
+
   it "parses lockupViewModel thumbnails without collectionThumbnailViewModel" do
     item = JSON.parse(<<-JSON)
       {

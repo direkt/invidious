@@ -1,4 +1,7 @@
 require "../spec_helper"
+require "./user/preferences_spec"
+require "../../src/invidious/user/user"
+require "../../src/invidious/user/converters"
 require "../../src/invidious/database/recommendations"
 require "../../src/invidious/database/recommendation_candidates"
 require "../../src/invidious/database/video_embeddings"
@@ -68,7 +71,7 @@ Spectator.describe Invidious::Recommendations do
 end
 
 Spectator.describe "Recommendation page mixing and taste profiles" do
-  it "preserves 65% exploration on each full page after diversity" do
+  it "preserves 70% exploration by using semantic matches when search and regional sources run out" do
     history = (0...60).map do |i|
       Invidious::Recommendations::Candidate.new(Invidious::Recommendations::Video.new("history-#{i}", "History", "Author", "history-channel-#{i}"), "history")
     end
@@ -77,7 +80,7 @@ Spectator.describe "Recommendation page mixing and taste profiles" do
     end
     mixed = Invidious::Recommendations.mix_pages(history + discovery, 20, Hash(String, Bool).new(false), "explore")
     mixed.first(100).each_slice(20) do |page|
-      expect(page.count { |candidate| candidate.source == "semantic" }).to eq(13)
+      expect(page.count { |candidate| candidate.source == "semantic" }).to eq(14)
     end
     expect(mixed.map(&.item.id).uniq!.size).to eq(140)
   end
@@ -116,5 +119,116 @@ Spectator.describe "Recommendation page mixing and taste profiles" do
     expect(taste.watch_weight(now, 300, 1.0, now)).to be > taste.watch_weight(now, 20, 0.05, now)
     expect(taste.watch_weight(now, 300, 1.0, now)).to be > taste.watch_weight(now - 28.days, 300, 1.0, now)
     expect(taste.profiles([Invidious::Recommendations::Taste::Sample.new([0.0, 0.0], now, 60, 1.0)], now)).to be_empty
+  end
+end
+
+private def fingerprint_user(subscriptions = ["UCaaaaaaaaaaaaaaaaaaaaaa"])
+  Invidious::User.new({
+    updated:           Time.utc,
+    notifications:     [] of String,
+    subscriptions:     subscriptions,
+    email:             "fingerprint@example.test",
+    preferences:       Preferences.from_json("{}"),
+    password:          nil,
+    token:             "test-token",
+    watched:           [] of String,
+    feed_needs_update: false,
+  })
+end
+
+Spectator.describe "Recommendation cache freshness" do
+  it "keys the cache on settings and feedback, not on watch history" do
+    user = fingerprint_user
+    feedback = [] of Invidious::Database::RecommendationFeedbackRecord
+    base = Invidious::Recommendations.cache_fingerprint(user, feedback, "balanced")
+
+    # Pure: no database access, identical inputs give identical keys. Watch
+    # history is not an input, so recording a watch can't invalidate the page
+    # the viewer returns to.
+    expect(Invidious::Recommendations.cache_fingerprint(user, feedback, "balanced")).to eq(base)
+    expect(Invidious::Recommendations.cache_fingerprint(user, feedback, "explore")).not_to eq(base)
+    expect(Invidious::Recommendations.cache_fingerprint(fingerprint_user(["UCbbbbbbbbbbbbbbbbbbbbbb"]), feedback, "balanced")).not_to eq(base)
+
+    hidden = Invidious::Database::RecommendationFeedbackRecord.new(
+      "fingerprint@example.test", "hide", "video", "dQw4w9WgXcQ", Time.utc)
+    expect(Invidious::Recommendations.cache_fingerprint(user, [hidden], "balanced")).not_to eq(base)
+  end
+
+  it "backs off failed metadata repairs exponentially up to 30 days" do
+    backoff = ->(n : Int32) { Invidious::Database::RecommendationCandidates.hydration_backoff(n) }
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 1000].map { |n| backoff.call(n).days }).to eq([1, 1, 2, 4, 8, 16, 30, 30, 30])
+  end
+end
+
+private def ranked_cards(source : String, size : Int32, score = 40)
+  Array.new(size) do |i|
+    item = Invidious::Recommendations::Video.new("#{source}#{i}", "Title", "Creator", "#{source}-creator#{i}")
+    candidate = Invidious::Recommendations::Candidate.new(item, source, nil, "topic-#{i % 4}")
+    candidate.score_breakdown.freshness = score
+    candidate
+  end
+end
+
+Spectator.describe "Personalized page selection" do
+  it "applies the requested four-way split on every full page even if regional cards score higher" do
+    {
+      "familiar" => [70, 20, 7, 3],
+      "balanced" => [55, 25, 10, 10],
+      "explore"  => [30, 35, 20, 15],
+    }.each do |mode, expected|
+      sources = ["history", "semantic", "explore_search", "trending"]
+      cards = sources.reverse.flat_map { |source| ranked_cards(source, 150, source == "trending" ? 90 : 45) }
+      mixed = Invidious::Recommendations.mix_pages(cards, 100, Hash(String, Bool).new(false), mode, 200)
+      expect(mixed.size).to eq(200)
+      mixed.each_slice(100) do |page|
+        expect(sources.map { |source| page.count { |c| c.source == source } }).to eq(expected)
+      end
+    end
+  end
+
+  it "keeps strong matches ahead of low-scoring trends in a 72-item balanced feed" do
+    sources = ["history", "semantic", "explore_search", "trending"]
+    cards = sources.flat_map { |source| ranked_cards(source, 65, source == "trending" ? 50 : 90) }
+    mixed = Invidious::Recommendations.mix_pages(cards, 72, Hash(String, Bool).new(false), "balanced", 72)
+    expect(sources.map { |source| mixed.count { |c| c.source == source } }).to eq([40, 18, 6, 8])
+  end
+
+  it "relaxes a repeated topic on the next page and admits boosted creators only once per page" do
+    cards = ranked_cards("history", 12)
+    cards.each_with_index do |c, i|
+      item = c.item
+      item.ucid = "repeat" if i < 3
+      c.item = item
+      c.seed_video_id = "one-seed"
+      c.score_breakdown.feedback = 35 if i < 3
+      cards[i] = c
+    end
+    mixed = Invidious::Recommendations.mix_pages(cards, 5, Hash(String, Bool).new(false), "balanced")
+    expect(mixed.count { |c| c.item.ucid == "repeat" }).to eq(2)
+    mixed.first(10).each_slice(5) do |page|
+      expect(page.map(&.item.ucid).uniq!.size).to eq(5)
+      expect(page.first.score_breakdown.diversity_penalty).to eq(0)
+      expect(page.last.score_breakdown.diversity_penalty).to be < 0
+    end
+  end
+
+  it "weights time windows separately and keeps a binge from burying a long-term interest" do
+    now = Time.utc
+    watches = Array.new(48) { Invidious::Recommendations::Taste::Sample.new([1.0, 0.0, 0.0], now, 300, 1.0) }
+    watches << Invidious::Recommendations::Taste::Sample.new([0.0, 1.0, 0.0], now - 15.days, 300, 1.0)
+    watches << Invidious::Recommendations::Taste::Sample.new([0.0, 0.0, 1.0], now - 60.days, 300, 1.0)
+    profiles = Invidious::Recommendations::Taste.profiles(watches, now)
+    expect(profiles.map(&.weight.round(2))).to eq([0.35, 0.35, 0.2])
+  end
+
+  it "centers the semantic bonus on ordinary catalog scores, caps outliers and ignores recent partial plays as negatives" do
+    taste = Invidious::Recommendations::Taste
+    calibration = taste.calibrate(Array.new(94, 0.65) + Array.new(6, 0.72))
+    expect(calibration.bonus(0.65)).to eq(0)
+    expect(calibration.bonus(0.72)).to eq(40)
+    expect(calibration.bonus(0.95)).to eq(60)
+    expect(taste.abandoned?(Time.utc - 10.minutes, 60, 0.08)).to be_false
+    expect(taste.abandoned?(Time.utc - 2.days, 60, 0.08)).to be_true
+    expect(taste.abandoned?(Time.utc - 2.days, 0, 0.0)).to be_false
   end
 end
