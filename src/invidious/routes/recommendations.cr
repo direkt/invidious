@@ -64,7 +64,7 @@ module Invidious::Routes::Recommendations
       return Errors.error_json(400, "Missing video id.") if video_id.nil?
       return Errors.error_json(400, "Invalid video id.") unless validate_video_id(video_id)
 
-      video = Invidious::Database::Videos.select(video_id) || get_video(video_id, region: user.preferences.region)
+      video = Invidious::Database::Videos.select(video_id) || get_playable_video(video_id, region: user.preferences.region)
       # Older player tabs and API clients report a qualifying watch without
       # progress. Preserve that signal with neutral weight during the upgrade.
       progress = env.params.body["watched_seconds"]?

@@ -64,6 +64,7 @@ module Invidious::JSONify::APIv1
       json.field "liveNow", video.live_now
       json.field "isPostLiveDvr", video.post_live_dvr
       json.field "isUpcoming", video.upcoming?
+      json.field "aiMade", video.ai_made
 
       if video.premiere_timestamp
         json.field "premiereTimestamp", video.premiere_timestamp.try &.to_unix
@@ -74,7 +75,8 @@ module Invidious::JSONify::APIv1
         json.field "hlsUrl", hlsvp
       end
 
-      json.field "dashUrl", "#{HOST_URL}/api/manifest/dash/id/#{video.id}"
+      # The manifest endpoint answers 403 without Invidious companion
+      json.field "dashUrl", "#{HOST_URL}/api/manifest/dash/id/#{video.id}" if CONFIG.player_backend?
 
       json.field "adaptiveFormats" do
         json.array do

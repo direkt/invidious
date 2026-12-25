@@ -736,6 +736,7 @@ private module Parsers
       ucid = author_fallback.id
       views = 0_i64
       published = Time.utc
+      premiere_timestamp = nil
       metadata_parts.each do |node|
         text = node["text"]?
         next unless text
@@ -750,6 +751,8 @@ private module Parsers
           views = short_text_to_number(part)
         elsif part.ends_with?("ago")
           published = decode_date(part) rescue Time.utc
+        elsif part.starts_with?("Premieres")
+          premiere_timestamp = decode_date(part) rescue nil
         end
       end
 
@@ -762,7 +765,7 @@ private module Parsers
         views:              views,
         description_html:   "",
         length_seconds:     length_seconds,
-        premiere_timestamp: nil,
+        premiere_timestamp: premiere_timestamp,
         author_verified:    false,
         author_thumbnail:   nil,
         badges:             thumbnail_badges.includes?("LIVE") ? VideoBadges::LiveNow : VideoBadges::None,
@@ -817,7 +820,7 @@ private module Parsers
         .compact_map(&.dig?("thumbnailOverlayBadgeViewModel", "thumbnailBadges").try &.as_a)
         .flatten
         .find(nil, &.dig?("thumbnailBadgeViewModel", "text").try do |node|
-          {"episodes", "videos", "lessons"}.any? { |str| node.as_s.ends_with?(str) }
+          {"episodes", "videos", "video", "lessons"}.any? { |str| node.as_s.ends_with?(str) }
         end)
         .try &.dig("thumbnailBadgeViewModel", "text").as_s.to_i(strict: false)
 
@@ -1123,7 +1126,25 @@ private module Extractors
         end
       end
 
-      return raw_items.flatten
+      raw_items = raw_items.flatten
+
+      requires_age_verification(raw_items)
+
+      return raw_items
+    end
+
+    # 2026-11-24: Youtube started to return a new page that shows
+    # a "Confirm your age" when doing suggestive searches.
+    # This detects that message to set the query as a query
+    # that needs age verification, forcing the user to rephrase
+    # their search since there is no workaround for this.
+    private def self.requires_age_verification(raw_items)
+      background_promo_renderer = raw_items.first?.try &.dig?("backgroundPromoRenderer")
+      background_promo_renderer_title = background_promo_renderer.try &.dig?("title", "runs", 0, "text").try &.as_s
+
+      if title = background_promo_renderer_title
+        raise SearchRequiresAgeVerification.new if title == "Confirm your age"
+      end
     end
 
     def self.extractor_name

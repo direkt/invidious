@@ -93,7 +93,7 @@ module Invidious::Routes::API::V1::Authenticated
 
     if user.preferences.use_watch_history_for_recommendations
       begin
-        video = Invidious::Database::Videos.select(id) || get_video(id, region: user.preferences.region)
+        video = Invidious::Database::Videos.select(id) || get_playable_video(id, region: user.preferences.region)
         Invidious::Recommendations.record_watch(user, video, user.preferences)
       rescue ex
         LOGGER.warn("recommendations.api.mark_watched failed for #{user.email}: #{ex.message}")
@@ -367,6 +367,11 @@ module Invidious::Routes::API::V1::Authenticated
       return Errors.error_json(404, ex)
     rescue ex
       return Errors.error_json(500, ex)
+    end
+
+    # Only an error was extracted (no metadata): there is nothing to add
+    if video.error_only?
+      return Errors.error_json(500, InfoException.new(HTML.unescape(video.subreason || video.reason || "Video unavailable")))
     end
 
     playlist_video = PlaylistVideo.new({

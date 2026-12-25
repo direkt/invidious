@@ -911,6 +911,11 @@ body.dark-theme {
   color: #f0f0f0;
 }
 
+.dark-theme .length-watch-page {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: #f0f0f0;
+}
+
 .dark-theme .pure-form legend {
   color: #f0f0f0;
 }
@@ -968,6 +973,11 @@ body.dark-theme {
 
   body.no-theme {
     background-color: rgba(35, 35, 35, 1);
+    color: #f0f0f0;
+  }
+
+  .no-theme .length-watch-page {
+    background-color: rgba(255, 255, 255, 0.12);
     color: #f0f0f0;
   }
 
@@ -1252,3 +1262,18 @@ h1, h2, h3, h4, h5, p,
 .must-watch label:hover { background: rgba(128,128,128,.12); }
 .must-watch nav { display: flex; gap: 1.5em; margin: 1.5em 0; }
 .must-watch [aria-current] { font-weight: bold; border-bottom: 2px solid; padding-bottom: .4em; }
+
+.length-watch-page{
+  position: relative;
+  background-color: rgba(35, 35, 35, 0.75);
+  color: #fff;
+  border-radius: 3px;
+  padding: 4px 10px;
+  font-size: 20px;
+  right: 0.25em;
+  bottom: 0.25em;
+  margin-left: 10px;
+  margin-right: 10px;
+  -webkit-user-select: none;
+  user-select: none;
+}

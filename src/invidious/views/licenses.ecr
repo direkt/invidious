@@ -184,6 +184,14 @@
             <td><a href="<%= HTML.escape(path) %>"><%= I18n.translate(locale, "source") %></a></td>
         </tr>
         <%- end -%>
+
+        <%- Invidious::BuildInfo.sabr_scripts("assets").each do |script| -%>
+        <tr>
+            <td><a href="/<%= HTML.escape(script.path) %>"><%= HTML.escape(File.basename(script.path)) %></a></td>
+            <td><a href="<%= script.licence_link %>"><%= script.licence %></a></td>
+            <td><a href="<%= HTML.escape(script.source) %>"><%= I18n.translate(locale, "source") %></a></td>
+        </tr>
+        <%- end -%>
     </table>
 </body>
 </html>

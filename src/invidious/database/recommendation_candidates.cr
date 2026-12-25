@@ -109,7 +109,7 @@ module Invidious::Database::RecommendationCandidates
       # Claim the row first so a crash mid-fetch can't make it retry every cycle.
       PG_DB.exec("UPDATE recommendation_candidates SET next_hydration = now() + interval '1 day' WHERE video_id = $1", video_id)
       begin
-        video = get_video(video_id)
+        video = get_playable_video(video_id)
         item = Invidious::Recommendations::Video.new(
           id: video.id, title: video.title, author: video.author, ucid: video.ucid,
           published_unix: video.published.to_unix, length_seconds_value: video.length_seconds,

@@ -132,7 +132,7 @@ module Invidious::Recommendations
     spawn do
       stale_ids.each do |video_id|
         begin
-          video = get_video(video_id, region: region)
+          video = get_playable_video(video_id, region: region)
           snapshot_items = video.related_videos.first(RELATED_PER_SEED).compact_map do |related_video|
             recommendation_from_related_video(related_video, metadata_source: "stored_related")
           end

@@ -54,4 +54,19 @@ Spectator.describe Invidious::BuildInfo do
       expect(Invidious::BuildInfo.licensed_scripts(dir)).to eq(["js/embed.js", "js/watch.js"])
     end
   end
+
+  describe ".sabr_scripts" do
+    it "lists the SABR libraries separately, with their version" do
+      Dir.mkdir_p(File.join(dir, "js", "sabr", "googlevideo"))
+      File.write(File.join(dir, "js", "sabr", "googlevideo", "googlevideo.js"), "")
+      File.write(File.join(dir, "js", "sabr", "googlevideo", "versions.yml"), "version: 5.2.0")
+
+      expect(Invidious::BuildInfo.licensed_scripts(dir)).to be_empty
+
+      script = Invidious::BuildInfo.sabr_scripts(dir).first
+      expect(script.path).to eq("js/sabr/googlevideo/googlevideo.js")
+      expect(script.licence).to eq("MIT")
+      expect(script.source).to eq("https://www.npmjs.com/package/googlevideo/v/5.2.0")
+    end
+  end
 end

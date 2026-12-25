@@ -70,7 +70,7 @@ jobs:
         shell: bash
 
       - name: Install Crystal
-        uses: crystal-lang/install-crystal@v1.9.4
+        uses: crystal-lang/install-crystal@v1.10.0
         with:
           crystal: ${{ matrix.crystal }}
 
@@ -112,7 +112,7 @@ jobs:
       # get their own compiler cache to not interfere with the build.
       - name: Run tests and build
         run: |
-          CRYSTAL_CACHE_DIR="$RUNNER_TEMP/crystal-spec" crystal spec > "$RUNNER_TEMP/spec.log" 2>&1 &
+          CRYSTAL_CACHE_DIR="$RUNNER_TEMP/crystal-spec" crystal spec -v > "$RUNNER_TEMP/spec.log" 2>&1 &
           spec_pid=$!
 
           build_status=0
@@ -194,7 +194,7 @@ jobs:
 
       - name: Install Crystal
         id: lint_step_install_crystal
-        uses: crystal-lang/install-crystal@v1.9.4
+        uses: crystal-lang/install-crystal@v1.10.0
         with:
           crystal: 1.22.3
 

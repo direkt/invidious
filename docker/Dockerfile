@@ -51,6 +51,11 @@ WORKDIR /invidious
 COPY ./scripts/fetch-player-dependencies.cr ./scripts/
 COPY ./videojs-dependencies.yml ./videojs-dependencies.yml
 RUN mkdir -p assets/videojs && crystal run ./scripts/fetch-player-dependencies.cr
+COPY ./scripts/fetch-sabr-dependencies.cr ./scripts/
+# Pinned versions of the SABR npm bundles, checked at build time
+COPY ./package.json ./package.json
+COPY ./assets/js/sabr/ ./assets/js/sabr/
+RUN crystal run ./scripts/fetch-sabr-dependencies.cr
 
 FROM dependabot-crystal AS builder
 
@@ -66,7 +71,7 @@ RUN shards install --production
 
 COPY ./src/ ./src/
 
-RUN crystal spec --warnings all \
+RUN crystal spec -v --warnings all \
     --link-flags "-lxml2 -llzma"
 
 ARG OPENSSL_VERSION
@@ -100,6 +105,7 @@ COPY ./locales/ ./locales/
 COPY --from=builder /invidious/invidious .
 COPY ./assets/ ./assets/
 COPY --from=player-dependencies /invidious/assets/videojs/ ./assets/videojs/
+COPY --from=player-dependencies /invidious/assets/js/sabr/ ./assets/js/sabr/
 COPY --from=build-info /build_info.txt ./build_info.txt
 RUN chmod o+rX -R ./assets ./config ./locales
 
