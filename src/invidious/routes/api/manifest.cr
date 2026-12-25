@@ -175,7 +175,7 @@ module Invidious::Routes::API::Manifest
       separator = request_target.includes?('?') ? '&' : '?'
 
       "#{HOST_URL}#{request_target}#{separator}host=#{uri.host}"
-    rescue ex
+    rescue
       match
     end
   end
@@ -226,7 +226,7 @@ module Invidious::Routes::API::Manifest
     # Earlier keys and discontinuities cannot be reconstructed from this window.
     return manifest if lines.any? { |line| line.starts_with?("#EXT-X-KEY:") || line == "#EXT-X-DISCONTINUITY" }
 
-    media_sequence_index = lines.index { |line| line.starts_with?("#EXT-X-MEDIA-SEQUENCE:") }
+    media_sequence_index = lines.index(&.starts_with?("#EXT-X-MEDIA-SEQUENCE:"))
     first_segment_index = lines.index { |line| !line.empty? && !line.starts_with?('#') }
     first_extinf_index = lines.index(&.starts_with?("#EXTINF:"))
     return manifest if media_sequence_index.nil? || first_segment_index.nil? || first_extinf_index.nil?
@@ -239,11 +239,11 @@ module Invidious::Routes::API::Manifest
 
     target_duration = lines
       .find(&.starts_with?("#EXT-X-TARGETDURATION:"))
-      .try { |line| line.lchop("#EXT-X-TARGETDURATION:").to_i? } || 0
+      .try(&.lchop("#EXT-X-TARGETDURATION:").to_i?) || 0
 
     segment_duration = lines
       .find(&.starts_with?("#EXTINF:"))
-      .try { |line| line.lchop("#EXTINF:").rchop(',').to_f64? }
+      .try(&.lchop("#EXTINF:").rchop(',').to_f64?)
 
     if segment_duration.nil? || segment_duration <= 0
       segment_duration = target_duration > 0 ? target_duration.to_f64 : 5.0

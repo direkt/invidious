@@ -74,7 +74,7 @@ Spectator.describe "Custom database features" do
   end
 
   it "assigns a unique version to every registered migration" do
-    versions = Invidious::Database::Migrator.migrations.map { |migration| migration.new(PG_DB).version }
+    versions = Invidious::Database::Migrator.migrations.map(&.new(PG_DB).version)
     expect(versions.uniq.size).to eq(versions.size)
   end
 
@@ -90,7 +90,7 @@ Spectator.describe "Custom database features" do
     post = HTTP::Request.new("POST", "/subscription_groups_ajax?action=create")
     Invidious::Helpers::Tokens.validate_request(token, "review-session", post, HMAC_KEY, "en-US")
     csp = env.response.headers["Content-Security-Policy"]
-    expect(csp.split(';').find(&.strip.starts_with?("connect-src")).not_nil!).to contain("https://sponsor.ajay.app")
+    expect(csp.split(';').find!(&.strip.starts_with?("connect-src"))).to contain("https://sponsor.ajay.app")
   end
 
   it "imports duplicate watch IDs using their newest watch without losing other users' data" do
@@ -183,7 +183,7 @@ Spectator.describe "Recommendation discovery persistence" do
     PG_DB.exec("INSERT INTO recommendation_feedback VALUES ('test', 'demote', 'channel', 'blocked', now()), ('test', 'boost', 'channel', 'boosted', now())")
     migrator.migrate
     feedback = Invidious::Database::RecommendationFeedback.select("test")
-    expect(feedback.map(&.action).sort).to eq(["block", "boost"])
+    expect(feedback.map(&.action).sort!).to eq(["block", "boost"])
     expect(migrator.pending_migrations?).to be_false
   end
 
@@ -196,7 +196,7 @@ Spectator.describe "Recommendation discovery persistence" do
     channel = recommendation_test_item(3)
     PG_DB.exec("INSERT INTO channel_videos VALUES ($1, $2, now(), now(), $3, $4, 600, false, NULL, 100)", channel.id, channel.title, channel.ucid, channel.author)
     Invidious::Database::RecommendationCandidates.sync_sources
-    expect(Invidious::Database::VideoEmbeddings.select_pending(10).map(&.video_id).sort).to eq([cached.id, related.id, channel.id])
+    expect(Invidious::Database::VideoEmbeddings.select_pending(10).map(&.video_id).sort!).to eq([cached.id, related.id, channel.id])
     incomplete = cached
     incomplete.ucid = ""
     incomplete.published_unix = nil
@@ -248,7 +248,7 @@ Spectator.describe "Recommendation discovery persistence" do
     items.each_with_index { |_, i| recommendation_test_embedding(i, i < 5 ? 0 : 1) }
     neighbors = Invidious::Database::VideoEmbeddings.select_nearest("test", [] of String, 4)
     expect(neighbors.size).to eq(4)
-    expect(neighbors.map(&.profile).uniq.sort).to eq([0, 1])
+    expect(neighbors.map(&.profile).uniq!.sort!).to eq([0, 1])
   end
 
   it "stores independent mode generations and keeps older page ordering after refresh" do
@@ -327,6 +327,6 @@ Spectator.describe "Semantic creator diversity" do
     items.each_with_index { |_, i| recommendation_test_embedding(i) }
     neighbors = Invidious::Database::VideoEmbeddings.select_nearest("test", [] of String, 6)
     expect(neighbors.size).to eq(6)
-    expect(neighbors.map(&.channel_id).uniq.size).to eq(6)
+    expect(neighbors.map(&.channel_id).uniq!.size).to eq(6)
   end
 end

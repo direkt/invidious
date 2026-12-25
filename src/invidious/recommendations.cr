@@ -19,15 +19,15 @@ module Invidious::Recommendations
   SEMANTIC_DISCOVERY_PERCENT          =   70
   FEEDBACK_BOOST                      =   35
   FEEDBACK_DEMOTION                   =  -28
-  DISCOVERY_TRENDING_TYPES            = %w(gaming sports podcasts livestreams)
-  YOUTUBE_POPULAR_QUERIES             = %w(
+  DISCOVERY_TRENDING_TYPES            = %w[gaming sports podcasts livestreams]
+  YOUTUBE_POPULAR_QUERIES             = %w[
     music gaming sports comedy technology science film travel food education documentary news
-  )
-  DISCOVERY_STOP_WORDS = %w(
+  ]
+  DISCOVERY_STOP_WORDS = %w[
     the and for with from that this your into onto over under about after before while where when what why how
     who are was were been being have has had not but you they them their his her our out off too very just more
     less than then new latest official full video videos stream livestream live shorts short clip clips watch
-  )
+  ]
 
   record Diagnostics,
     seeds : Array(Invidious::Database::RecommendationSeedRecord),
@@ -185,7 +185,7 @@ module Invidious::Recommendations
       items = build_items(user, seeds, feedback, MAX_CACHE_ITEMS,
         previously_seen: seen, jitter_nonce: force_refresh ? Random::Secure.hex(8) : nil,
         force_snapshot_refresh: force_refresh, feed_mode: feed_mode, page_size: {limit, 1}.max)
-      generation = Invidious::Database::RecommendationCaches.upsert(user.email, fingerprint, items, feed_mode, limit)
+      Invidious::Database::RecommendationCaches.upsert(user.email, fingerprint, items, feed_mode, limit)
       cached = Invidious::Database::RecommendationCaches.select(user.email, feed_mode)
     end
     entry = cached.not_nil!
@@ -312,7 +312,7 @@ module Invidious::Recommendations
     end
     apply_jitter!(candidates, user.email, jitter_nonce)
 
-    ranked = candidates.values.sort_by do |candidate|
+    ranked = candidates.values.sort_by! do |candidate|
       {candidate.score, candidate.item.published_unix || 0_i64, candidate.item.id}
     end
     ranked.reverse!
@@ -967,8 +967,8 @@ module Invidious::Recommendations
     parts << user.preferences.region.to_s
     parts << user.preferences.shorts_threshold.to_s
     parts << user.preferences.use_watch_history_for_recommendations.to_s
-    parts << sha256(user.preferences.blocked_channels.map(&.downcase).sort.join("\u0000"))
-    parts << sha256(user.preferences.blocked_phrases.map(&.downcase).sort.join("\u0000"))
+    parts << sha256(user.preferences.blocked_channels.map(&.downcase).sort!.join("\u0000"))
+    parts << sha256(user.preferences.blocked_phrases.map(&.downcase).sort!.join("\u0000"))
     parts << sha256(user.subscriptions.sort.join("\u0000"))
     parts << latest_subscription_publish_marker(user.subscriptions)
     parts << seeds.map { |seed| "#{seed.video_id}:#{seed.watched_at.to_unix}" }.join("\u0000")
@@ -1222,13 +1222,13 @@ module Invidious::Recommendations
 
   private def discovery_query_from_keyword(keyword : String) : String?
     cleaned = keyword.downcase.strip
-    return nil if cleaned.empty? || cleaned.size < 3
+    return if cleaned.empty? || cleaned.size < 3
 
     tokens = cleaned.split(/\s+/).reject do |token|
       token.empty? || DISCOVERY_STOP_WORDS.includes?(token) || token.size < 2 || !!token.match(/^\d+$/)
     end
 
-    return nil if tokens.empty?
+    return if tokens.empty?
     query = tokens.first(4).join(" ")
     query.empty? ? nil : query
   end
@@ -1240,7 +1240,7 @@ module Invidious::Recommendations
       .gsub(/\s+/, " ")
       .strip
 
-    return nil if cleaned.empty?
+    return if cleaned.empty?
 
     tokens = cleaned.split(' ').reject do |token|
       token.empty? ||
@@ -1250,17 +1250,17 @@ module Invidious::Recommendations
     end
 
     tokens = tokens.uniq
-    return nil if tokens.empty?
+    return if tokens.empty?
 
     query = tokens.first(4).join(" ")
-    return nil if query.empty?
+    return if query.empty?
 
     query
   end
 
   private def recommendation_from_related_video(related_video : Hash(String, String), metadata_source : String) : Invidious::Recommendations::Video?
     video_id = related_video["id"]?
-    return nil if video_id.nil? || video_id.empty?
+    return if video_id.nil? || video_id.empty?
 
     published_unix = nil
     if raw_value = related_video["published"]?

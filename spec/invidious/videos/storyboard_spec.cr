@@ -5,11 +5,13 @@ require "../../parsers_helper.cr"
 Spectator.describe Invidious::Videos::Storyboard do
   describe ".from_yt_json" do
     it "parses live storyboard dimensions from the live storyboard spec" do
-      container = JSON.parse(%({
-        "playerLiveStoryboardSpecRenderer": {
-          "spec": "https://i.ytimg.com/sb/_vXxfwueB48/storyboard_live_90_3x3_b0/M$M.jpg?rs=AOn4CLC4BwcYny84vyyOmDOzzRlr44CysA#159#90#3#3"
+      container = JSON.parse(<<-JSON)
+        {
+          "playerLiveStoryboardSpecRenderer": {
+            "spec": "https://i.ytimg.com/sb/_vXxfwueB48/storyboard_live_90_3x3_b0/M$M.jpg?rs=AOn4CLC4BwcYny84vyyOmDOzzRlr44CysA#159#90#3#3"
+          }
         }
-      }))
+        JSON
 
       storyboards = Invidious::Videos::Storyboard.from_yt_json(container, 3980)
 

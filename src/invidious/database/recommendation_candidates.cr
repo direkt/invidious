@@ -32,7 +32,7 @@ module Invidious::Database::RecommendationCandidates
       UNION ALL
       SELECT item || jsonb_build_object('_catalog_priority', 20) FROM recommendation_feeds,
         LATERAL jsonb_array_elements(items::jsonb) AS item
-    SQL
+      SQL
   end
 
   private def ingest_sql(source : String, *args)
@@ -68,7 +68,7 @@ module Invidious::Database::RecommendationCandidates
            recommendation_candidates.item->>'title', recommendation_candidates.item->>'author')
           IS DISTINCT FROM (EXCLUDED.ucid, EXCLUDED.published, EXCLUDED.length_seconds,
            EXCLUDED.live_now, EXCLUDED.item->>'title', EXCLUDED.item->>'author'))
-    SQL
+      SQL
   end
 
   def select(video_ids : Array(String)) : Array(Invidious::Recommendations::Video)
@@ -82,7 +82,7 @@ module Invidious::Database::RecommendationCandidates
       SELECT video_id FROM recommendation_candidates rc
       WHERE quality < 7 AND next_hydration <= now()
       ORDER BY hydration_priority DESC, updated DESC, video_id LIMIT $1
-    SQL
+      SQL
     ids.each do |video_id|
       # Back off unavailable/deleted videos; a broken upload must not monopolize
       # every worker cycle or hold up a page request.

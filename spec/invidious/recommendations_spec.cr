@@ -79,7 +79,7 @@ Spectator.describe "Recommendation page mixing and taste profiles" do
     mixed.first(100).each_slice(20) do |page|
       expect(page.count { |candidate| candidate.source == "semantic" }).to eq(13)
     end
-    expect(mixed.map(&.item.id).uniq.size).to eq(140)
+    expect(mixed.map(&.item.id).uniq!.size).to eq(140)
   end
 
   it "fills scarce-source and partial pages without duplicates or lost candidates" do
@@ -91,7 +91,7 @@ Spectator.describe "Recommendation page mixing and taste profiles" do
               Invidious::Recommendations::Video.new("video-#{i}", "Title", "Author", "channel-#{i}"), i < history_count ? "history" : "semantic")
           end
           mixed = Invidious::Recommendations.mix_pages(candidates, 7, Hash(String, Bool).new(false), mode)
-          expect(mixed.map(&.item.id).sort).to eq(candidates.map(&.item.id).sort)
+          expect(mixed.map(&.item.id).sort!).to eq(candidates.map(&.item.id).sort!)
         end
       end
     end

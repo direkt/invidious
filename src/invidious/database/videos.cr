@@ -56,7 +56,7 @@ module Invidious::Database::Videos
     request = <<-SQL
       SELECT * FROM videos
       WHERE id = ANY($1)
-    SQL
+      SQL
 
     return PG_DB.query_all(request, ids, as: Video)
   end

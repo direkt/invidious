@@ -58,7 +58,7 @@ module Invidious::Database::Migrations
           FROM recommendation_feedback WHERE action = 'demote' AND target_type = 'channel'
           ON CONFLICT (email, action, target_type, target_id) DO NOTHING;
         DELETE FROM recommendation_feedback WHERE action = 'demote' AND target_type = 'channel';
-      SQL
+        SQL
     end
   end
 end

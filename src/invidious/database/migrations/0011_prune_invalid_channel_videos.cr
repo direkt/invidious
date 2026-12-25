@@ -4,10 +4,10 @@ module Invidious::Database::Migrations
 
     def up(conn : DB::Connection)
       conn.exec <<-SQL
-      DELETE FROM public.channel_videos
-      WHERE ucid = ''
-         OR published = to_timestamp(0);
-      SQL
+        DELETE FROM public.channel_videos
+        WHERE ucid = ''
+           OR published = to_timestamp(0);
+        SQL
     end
   end
 end

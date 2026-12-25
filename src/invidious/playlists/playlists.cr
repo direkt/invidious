@@ -505,7 +505,7 @@ module Invidious::Playlists::Playlists
         # information.
         metadata_parts = metadata_rows.try &.find do |row|
           parts = row["metadataParts"]?.try &.as_a
-          parts && parts.any? { |item2| item2.dig?("text", "commandRuns").try &.as_a }
+          parts && parts.any?(&.dig?("text", "commandRuns").try(&.as_a))
         end.try &.["metadataParts"].as_a
 
         if author_info = metadata_parts.try &.find(&.dig?("text", "commandRuns"))

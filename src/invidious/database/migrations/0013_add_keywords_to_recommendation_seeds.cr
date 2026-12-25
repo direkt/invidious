@@ -6,7 +6,7 @@ module Invidious::Database::Migrations
       conn.exec <<-SQL
         ALTER TABLE public.recommendation_seeds
           ADD COLUMN IF NOT EXISTS keywords text[] NOT NULL DEFAULT ARRAY[]::text[];
-      SQL
+        SQL
     end
   end
 end

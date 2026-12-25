@@ -2,45 +2,47 @@ require "../parsers_helper.cr"
 
 Spectator.describe "extractors" do
   it "parses lockupViewModel thumbnails without collectionThumbnailViewModel" do
-    item = JSON.parse(%({
-      "richItemRenderer": {
-        "content": {
-          "lockupViewModel": {
-            "contentId": "PL1234567890",
-            "contentImage": {
-              "thumbnailViewModel": {
-                "image": {
-                  "sources": [
-                    {"url": "https://example.com/thumbnail.jpg"}
-                  ]
-                },
-                "overlays": [
-                  {
-                    "thumbnailOverlayBadgeViewModel": {
-                      "thumbnailBadges": [
-                        {
-                          "thumbnailBadgeViewModel": {
-                            "text": "12 videos",
-                            "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
+    item = JSON.parse(<<-JSON)
+      {
+        "richItemRenderer": {
+          "content": {
+            "lockupViewModel": {
+              "contentId": "PL1234567890",
+              "contentImage": {
+                "thumbnailViewModel": {
+                  "image": {
+                    "sources": [
+                      {"url": "https://example.com/thumbnail.jpg"}
+                    ]
+                  },
+                  "overlays": [
+                    {
+                      "thumbnailOverlayBadgeViewModel": {
+                        "thumbnailBadges": [
+                          {
+                            "thumbnailBadgeViewModel": {
+                              "text": "12 videos",
+                              "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
+                            }
                           }
-                        }
-                      ]
+                        ]
+                      }
                     }
+                  ]
+                }
+              },
+              "metadata": {
+                "lockupMetadataViewModel": {
+                  "title": {
+                    "content": "Playlist title"
                   }
-                ]
-              }
-            },
-            "metadata": {
-              "lockupMetadataViewModel": {
-                "title": {
-                  "content": "Playlist title"
                 }
               }
             }
           }
         }
       }
-    }))
+      JSON
 
     playlist = parse_item(item).as(SearchPlaylist)
 
@@ -51,51 +53,53 @@ Spectator.describe "extractors" do
   end
 
   it "parses a video lockupViewModel into a SearchVideo" do
-    item = JSON.parse(%({
-      "richItemRenderer": {
-        "content": {
-          "lockupViewModel": {
-            "contentId": "BKWRjHQLg4E",
-            "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
-            "contentImage": {
-              "thumbnailViewModel": {
-                "image": {
-                  "sources": [
-                    {"url": "https://example.com/thumbnail.jpg"}
-                  ]
-                },
-                "overlays": [
-                  {
-                    "thumbnailBottomOverlayViewModel": {
-                      "badges": [
-                        {
-                          "thumbnailBadgeViewModel": {
-                            "text": "11:43",
-                            "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
+    item = JSON.parse(<<-JSON)
+      {
+        "richItemRenderer": {
+          "content": {
+            "lockupViewModel": {
+              "contentId": "BKWRjHQLg4E",
+              "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+              "contentImage": {
+                "thumbnailViewModel": {
+                  "image": {
+                    "sources": [
+                      {"url": "https://example.com/thumbnail.jpg"}
+                    ]
+                  },
+                  "overlays": [
+                    {
+                      "thumbnailBottomOverlayViewModel": {
+                        "badges": [
+                          {
+                            "thumbnailBadgeViewModel": {
+                              "text": "11:43",
+                              "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
+                            }
                           }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              "metadata": {
+                "lockupMetadataViewModel": {
+                  "title": {
+                    "content": "Video title"
+                  },
+                  "metadata": {
+                    "contentMetadataViewModel": {
+                      "metadataRows": [
+                        {
+                          "metadataParts": [
+                            {"text": {"content": "36K views"}},
+                            {"text": {"content": "Tech & Reviews", "commandRuns": [{"onTap": {"innertubeCommand": {"browseEndpoint": {"browseId": "UC1234567890123456789012"}}}}]}},
+                            {"text": {"content": "1 day ago"}}
+                          ]
                         }
                       ]
                     }
-                  }
-                ]
-              }
-            },
-            "metadata": {
-              "lockupMetadataViewModel": {
-                "title": {
-                  "content": "Video title"
-                },
-                "metadata": {
-                  "contentMetadataViewModel": {
-                    "metadataRows": [
-                      {
-                        "metadataParts": [
-                          {"text": {"content": "36K views"}},
-                          {"text": {"content": "Tech & Reviews", "commandRuns": [{"onTap": {"innertubeCommand": {"browseEndpoint": {"browseId": "UC1234567890123456789012"}}}}]}},
-                          {"text": {"content": "1 day ago"}}
-                        ]
-                      }
-                    ]
                   }
                 }
               }
@@ -103,7 +107,7 @@ Spectator.describe "extractors" do
           }
         }
       }
-    }))
+      JSON
 
     video = parse_item(item).as(SearchVideo)
 
@@ -116,13 +120,15 @@ Spectator.describe "extractors" do
   end
 
   it "keeps live lockup videos live and preserves channel context" do
-    item = JSON.parse(%({
-      "lockupViewModel": {
-        "contentId": "BKWRjHQLg4E", "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
-        "contentImage": {"thumbnailViewModel": {"overlays": [{"thumbnailBottomOverlayViewModel": {"badges": [{"thumbnailBadgeViewModel": {"text": "LIVE"}}]}}]}},
-        "metadata": {"lockupMetadataViewModel": {"title": {"content": "Live stream"}}}
+    item = JSON.parse(<<-JSON)
+      {
+        "lockupViewModel": {
+          "contentId": "BKWRjHQLg4E", "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+          "contentImage": {"thumbnailViewModel": {"overlays": [{"thumbnailBottomOverlayViewModel": {"badges": [{"thumbnailBadgeViewModel": {"text": "LIVE"}}]}}]}},
+          "metadata": {"lockupMetadataViewModel": {"title": {"content": "Live stream"}}}
+        }
       }
-    }))
+      JSON
     video = parse_item(item, "Channel", "channel-id").as(SearchVideo)
     expect(video.badges.live_now?).to be_true
     expect(video.author).to eq("Channel")

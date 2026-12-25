@@ -4,7 +4,7 @@ module Invidious::Routes::API::V1::Videos
   private INTERNET_ARCHIVE_URL             = URI.parse("https://archive.org")
   private CHARS_SAFE                       = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
   private SPONSORBLOCK_API_URL             = URI.parse("https://sponsor.ajay.app")
-  private SPONSORBLOCK_CATEGORIES          = %w(sponsor intro outro interaction selfpromo music_offtopic preview filler exclusive_access poi_highlight)
+  private SPONSORBLOCK_CATEGORIES          = %w[sponsor intro outro interaction selfpromo music_offtopic preview filler exclusive_access poi_highlight]
   private LIVE_STORYBOARD_INTERVAL_SECONDS = 5.0
   private LIVE_STORYBOARD_CACHE_TTL        = 30.seconds
   private LIVE_STORYBOARD_WINDOW_SECONDS   = 30.minutes.total_seconds.to_i
@@ -335,7 +335,6 @@ module Invidious::Routes::API::V1::Videos
       desired_images_count = {desired_images_count, available_images_count}.min
 
       first_image_index = {available_images_count - desired_images_count, 0}.max
-      images_count = available_images_count - first_image_index
       image_indexes = (first_image_index...available_images_count).to_a
     end
 
@@ -477,7 +476,7 @@ module Invidious::Routes::API::V1::Videos
 
       begin
         comments = Comments.fetch_youtube(id, continuation, format, locale, thin_mode, region, sort_by: sort_by)
-      rescue ex : NotFoundException
+      rescue NotFoundException
         if format == "json"
           return {"comments" => [] of String}.to_json
         else
@@ -508,7 +507,7 @@ module Invidious::Routes::API::V1::Videos
 
     begin
       response = HTTP::Client.get(uri)
-    rescue ex
+    rescue
       return Errors.error_json(502, "Unable to reach SponsorBlock")
     end
 

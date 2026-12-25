@@ -13,13 +13,13 @@ module Invidious::Database::Migrations
           updated timestamp with time zone NOT NULL,
           CONSTRAINT video_embeddings_pkey PRIMARY KEY (video_id)
         )
-      SQL
+        SQL
 
       conn.exec <<-SQL
         CREATE INDEX IF NOT EXISTS video_embeddings_hnsw_cosine_idx
           ON public.video_embeddings
           USING hnsw (embedding vector_cosine_ops)
-      SQL
+        SQL
     end
   end
 end

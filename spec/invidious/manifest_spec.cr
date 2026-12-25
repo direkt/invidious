@@ -16,13 +16,13 @@ Spectator.describe Invidious::Routes::API::Manifest do
     it "keeps each segment paired with one duration even without a date tag" do
       manifest = "#EXTM3U\n#EXT-X-TARGETDURATION:1200\n#EXT-X-MEDIA-SEQUENCE:100\n#EXTINF:1200,\nhttps://example.test/videoplayback/sq/200/file/seg.ts\n"
       extended = described_class.extend_live_dvr_playlist(manifest)
-      segments = extended.lines.select { |line| line.starts_with?("https:") }
-      durations = extended.lines.select { |line| line.starts_with?("#EXTINF:") }
+      segments = extended.lines.select(&.starts_with?("https:"))
+      durations = extended.lines.select(&.starts_with?("#EXTINF:"))
 
       expect(segments.size).to eq(3)
       expect(durations.size).to eq(3)
       expect(extended).to contain("#EXT-X-MEDIA-SEQUENCE:98\n")
-      expect(segments.map { |url| url.match(/\/sq\/(\d+)/).not_nil![1] }).to eq(["198", "199", "200"])
+      expect(segments.map { |url| url.match!(/\/sq\/(\d+)/)[1] }).to eq(["198", "199", "200"])
       expect(extended).not_to contain("#EXTINF:1200,\n#EXTINF:")
     end
 

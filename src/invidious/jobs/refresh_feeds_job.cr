@@ -41,7 +41,7 @@ class Invidious::Jobs::RefreshFeedsJob < Invidious::Jobs::BaseJob
 
               db.exec("REFRESH MATERIALIZED VIEW #{view_name}")
               db.exec("UPDATE users SET feed_needs_update = false WHERE email = $1", email)
-            rescue ex
+            rescue
               # Rename old views
               begin
                 legacy_view_name = "subscriptions_#{sha256(email)[0..7]}"
@@ -49,7 +49,7 @@ class Invidious::Jobs::RefreshFeedsJob < Invidious::Jobs::BaseJob
                 db.exec("SELECT * FROM #{legacy_view_name} LIMIT 0")
                 LOGGER.info("RefreshFeedsJob: RENAME MATERIALIZED VIEW #{legacy_view_name}")
                 db.exec("ALTER MATERIALIZED VIEW #{legacy_view_name} RENAME TO #{view_name}")
-              rescue ex
+              rescue
                 begin
                   # While iterating through, we may have an email stored from a deleted account
                   if db.query_one?("SELECT true FROM users WHERE email = $1", email, as: Bool)

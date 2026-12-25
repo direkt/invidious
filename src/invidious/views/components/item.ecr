@@ -3,8 +3,6 @@
   item_id = case item
     when ChannelVideo, SearchVideo, SearchPlaylist, ProblematicTimelineItem, PlaylistVideo, MixVideo, Invidious::Recommendations::Video
       item.id
-    else
-      nil
   end
   item_watched = if item_id
     !item.is_a?(SearchChannel | SearchHashtag | SearchPlaylist | InvidiousPlaylist | Category | ProblematicTimelineItem) &&
@@ -122,7 +120,7 @@
                 </details>
             </div>
         <% when String %>
-            
+
         <% else %>
             <%-
               # `endpoint_params` is used for the "video-context-buttons" component

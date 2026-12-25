@@ -14,14 +14,16 @@ def comment_response(items : Array(JSON::Any))
 end
 
 def legacy_comment
-  JSON.parse(%({"commentRenderer": {
-    "commentId": "comment-1", "contentText": {"simpleText": "A comment"},
-    "authorText": {"simpleText": "Example"},
-    "authorThumbnail": {"thumbnails": [{"url": "https://yt3.ggpht.com/example", "width": 48, "height": 48}]},
-    "authorIsChannelOwner": false,
-    "actionButtons": {"commentActionButtonsRenderer": {"likeButton": {"toggleButtonRenderer": {"accessibilityData": {"accessibilityData": {"label": "2 likes"}}}}}},
-    "publishedTimeText": {"runs": [{"text": "1 day ago"}]}
-  }}))
+  JSON.parse(<<-JSON)
+    {"commentRenderer": {
+      "commentId": "comment-1", "contentText": {"simpleText": "A comment"},
+      "authorText": {"simpleText": "Example"},
+      "authorThumbnail": {"thumbnails": [{"url": "https://yt3.ggpht.com/example", "width": 48, "height": 48}]},
+      "authorIsChannelOwner": false,
+      "actionButtons": {"commentActionButtonsRenderer": {"likeButton": {"toggleButtonRenderer": {"accessibilityData": {"accessibilityData": {"label": "2 likes"}}}}}},
+      "publishedTimeText": {"runs": [{"text": "1 day ago"}]}
+    }}
+    JSON
 end
 
 Spectator.describe Invidious::Comments do

@@ -107,7 +107,7 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
     raise "embedder response missing 'embeddings'" unless embeddings_any
 
     embeddings_any.as_a.map do |row|
-      row.as_a.map { |value| value.as_f.to_f32 }
+      row.as_a.map(&.as_f.to_f32)
     end
   end
 end

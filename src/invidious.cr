@@ -246,6 +246,8 @@ error 404 do |env|
   Invidious::Routes::ErrorRoutes.error_404(env)
 end
 
+# `env` is used by the `Errors.error_template` macro
+# ameba:disable Lint/UnusedArgument
 error 500 do |env, exception|
   Errors.error_template(500, exception)
 end

@@ -21,7 +21,7 @@ module Invidious::Recommendations::Taste
   end
 
   def scoring_factors(profiles : Array(Profile)) : Array(Float64)
-    strongest = profiles.map(&.weight).max? || 1.0
+    strongest = profiles.max_of?(&.weight) || 1.0
     strongest = 1.0 if strongest <= 0
     # Give stronger/recent interests more influence while preserving minority
     # interests instead of letting one prolific topic erase the others.
@@ -35,7 +35,7 @@ module Invidious::Recommendations::Taste
   end
 
   def similarity(a : Array(Float64), b : Array(Float64)) : Float64
-    return -1.0 unless a.size == b.size && !a.empty?
+    return -1.0 if a.size != b.size || a.empty?
     a.each_with_index.sum { |v, i| v * b[i] }
   end
 
@@ -44,7 +44,7 @@ module Invidious::Recommendations::Taste
   def profiles(samples : Array(Sample), now : Time = Time.utc) : Array(Profile)
     sums = [] of Array(Float64)
     weights = [] of Float64
-    samples.sort_by(&.watched_at).reverse.each do |sample|
+    samples.sort_by(&.watched_at).reverse!.each do |sample|
       vector = normalize(sample.vector)
       next if vector.empty?
       weight = watch_weight(sample.watched_at, sample.watched_seconds, sample.completion, now)

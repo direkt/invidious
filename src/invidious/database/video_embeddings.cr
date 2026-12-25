@@ -25,7 +25,7 @@ module Invidious::Database::VideoEmbeddings
       SET text_fingerprint = EXCLUDED.text_fingerprint,
           embedding = EXCLUDED.embedding,
           updated = EXCLUDED.updated
-    SQL
+      SQL
   end
 
   def upsert_many(entries : Array(Tuple(String, String, Array(Float32))))
@@ -75,7 +75,7 @@ module Invidious::Database::VideoEmbeddings
       LEFT JOIN video_embeddings ve USING (video_id)
       WHERE ve.video_id IS NULL OR ve.text_fingerprint <> md5(t.text)
       ORDER BY t.priority DESC, t.video_id LIMIT $1
-    SQL
+      SQL
     pending = [] of PendingEmbedding
     PG_DB.query(request, limit) do |rs|
       rs.each { pending << PendingEmbedding.new(rs.read(String), rs.read(String)) }
@@ -90,7 +90,7 @@ module Invidious::Database::VideoEmbeddings
       FROM (SELECT * FROM recommendation_seeds WHERE email = $1 ORDER BY watched_at DESC LIMIT $2) rs
       JOIN video_embeddings ve ON ve.video_id = rs.video_id
       ORDER BY rs.watched_at DESC
-    SQL
+      SQL
       rs.each do
         samples << Invidious::Recommendations::Taste::Sample.new(
           JSON.parse(rs.read(String)).as_a.map { |v| v.as_f? || v.as_i.to_f }, rs.read(Time), rs.read(Int32), rs.read(Float64))
@@ -133,7 +133,7 @@ module Invidious::Database::VideoEmbeddings
       )
       SELECT video_id, similarity, profile, ucid FROM ranked WHERE rank <= $5 * 2
       ORDER BY rank, similarity DESC, video_id, profile
-    SQL
+      SQL
       rs.each { result << SemanticNeighbor.new(rs.read(String), rs.read(Float64), rs.read(Int32), rs.read(String)) }
     end
     result.uniq(&.channel_id).first(limit)
@@ -149,7 +149,7 @@ module Invidious::Database::VideoEmbeddings
       SELECT ve.video_id, MAX((1 - (ve.embedding <=> p.v::vector)) * p.factor) AS similarity
       FROM video_embeddings ve CROSS JOIN unnest($2::text[], $3::double precision[]) AS p(v, factor)
       WHERE ve.video_id = ANY($1) GROUP BY ve.video_id
-    SQL
+      SQL
       rs.each { result[rs.read(String)] = rs.read(Float64) }
     end
     result

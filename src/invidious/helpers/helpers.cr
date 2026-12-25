@@ -47,7 +47,7 @@ module Invidious::Helpers
     parsed.query_params = query
 
     parsed.request_target
-  rescue ex : URI::Error
+  rescue URI::Error
     url
   end
 

@@ -88,7 +88,7 @@ struct Video
   end
 
   def related_videos
-    info["relatedVideos"]?.try &.as_a.map { |h| h.as_h.transform_values &.as_s } || [] of Hash(String, String)
+    info["relatedVideos"]?.try &.as_a.map(&.as_h.transform_values(&.as_s)) || [] of Hash(String, String)
   end
 
   # Methods for parsing streaming data

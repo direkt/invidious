@@ -44,7 +44,7 @@ module Invidious::Database::SubscriptionGroups
         INSERT INTO subscription_groups (email, name, channels)
         VALUES ($1, $2, ARRAY[]::text[])
         ON CONFLICT DO NOTHING
-      SQL
+        SQL
       email, name
     )
   end
@@ -62,7 +62,7 @@ module Invidious::Database::SubscriptionGroups
         UPDATE subscription_groups
         SET channels = array(SELECT DISTINCT unnest(channels || ARRAY[$3]))
         WHERE email = $1 AND name = $2
-      SQL
+        SQL
       email, name, ucid
     )
   end
@@ -73,7 +73,7 @@ module Invidious::Database::SubscriptionGroups
         UPDATE subscription_groups
         SET channels = array_remove(channels, $3)
         WHERE email = $1 AND name = $2
-      SQL
+        SQL
       email, name, ucid
     )
   end

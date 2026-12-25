@@ -31,7 +31,7 @@ class Invidious::Jobs::RefreshRecentViewsJob < Invidious::Jobs::BaseJob
           AND COALESCE(views, 0) = 0
         ORDER BY published DESC
         LIMIT $2
-      SQL
+        SQL
       lookback_hours.to_s, batch_size, as: String
     )
 

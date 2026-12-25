@@ -10,7 +10,7 @@ TEST_CONFIG = Config.from_yaml(<<-YAML)
       - sponsor
       - intro
       - poi_highlight
-YAML
+  YAML
 
 EXAMPLE_CONFIG = Config.from_yaml(File.read("config/config.example.yml"))
 

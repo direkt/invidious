@@ -27,7 +27,6 @@ private def handle(request, handler : HTTP::Handler? = nil, decompress : Bool = 
   context = HTTP::Server::Context.new(request, response)
 
   if !handler
-    handler = get_static_assets_handler
     get_static_assets_handler.call context
   else
     handler.call(context)

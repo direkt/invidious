@@ -33,7 +33,7 @@ module Invidious::ContentFilters
     blocked_phrases = preferences.blocked_phrases
       .map(&.strip.downcase)
       .reject(&.empty?)
-      .uniq
+      .uniq!
 
     Rules.new(
       blocked_channel_ids: blocked_channel_ids,

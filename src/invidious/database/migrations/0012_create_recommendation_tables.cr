@@ -13,14 +13,14 @@ module Invidious::Database::Migrations
           region text,
           CONSTRAINT recommendation_seeds_email_video_key UNIQUE (email, video_id)
         )
-      SQL
+        SQL
 
       conn.exec <<-SQL
         CREATE INDEX IF NOT EXISTS recommendation_seeds_email_watched_idx
           ON public.recommendation_seeds
           USING btree
           (email, watched_at DESC)
-      SQL
+        SQL
 
       conn.exec <<-SQL
         CREATE TABLE IF NOT EXISTS public.recommendation_feedback (
@@ -31,14 +31,14 @@ module Invidious::Database::Migrations
           updated timestamp with time zone NOT NULL,
           CONSTRAINT recommendation_feedback_email_action_target_key UNIQUE (email, action, target_type, target_id)
         )
-      SQL
+        SQL
 
       conn.exec <<-SQL
         CREATE INDEX IF NOT EXISTS recommendation_feedback_email_updated_idx
           ON public.recommendation_feedback
           USING btree
           (email, updated DESC)
-      SQL
+        SQL
 
       conn.exec <<-SQL
         CREATE TABLE IF NOT EXISTS public.video_recommendations (
@@ -47,7 +47,7 @@ module Invidious::Database::Migrations
           recommendations text NOT NULL,
           CONSTRAINT video_recommendations_source_video_id_key PRIMARY KEY (source_video_id)
         )
-      SQL
+        SQL
 
       conn.exec <<-SQL
         CREATE TABLE IF NOT EXISTS public.recommendation_feeds (
@@ -57,7 +57,7 @@ module Invidious::Database::Migrations
           items text NOT NULL,
           CONSTRAINT recommendation_feeds_email_key PRIMARY KEY (email)
         )
-      SQL
+        SQL
     end
   end
 end

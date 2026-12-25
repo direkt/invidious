@@ -311,7 +311,7 @@ module Invidious::Database::RecommendationSeeds
           keywords = $6,
           watched_seconds = GREATEST(recommendation_seeds.watched_seconds, $7),
           completion = GREATEST(recommendation_seeds.completion, $8)
-    SQL
+      SQL
 
     PG_DB.exec(request, email, video_id, video_title, locale, region, keywords, watched_seconds.clamp(0, 604800), completion.clamp(0.0, 1.0))
     prune(email)
@@ -323,7 +323,7 @@ module Invidious::Database::RecommendationSeeds
       WHERE email = $1
       ORDER BY watched_at DESC
       LIMIT $2
-    SQL
+      SQL
 
     PG_DB.query_all(request, email, limit, as: Invidious::Database::RecommendationSeedRecord)
   end
@@ -334,7 +334,7 @@ module Invidious::Database::RecommendationSeeds
       WHERE email = $1
       ORDER BY watched_at DESC
       LIMIT $2
-    SQL
+      SQL
 
     PG_DB.query_all(request, email, limit, as: String)
   end
@@ -342,7 +342,7 @@ module Invidious::Database::RecommendationSeeds
   def replace(email : String, seeds : Array(Invidious::Recommendations::Seed))
     # Keep the newest watch for duplicate IDs, and never clear existing history
     # unless the entire replacement can be committed.
-    seeds = seeds.sort_by(&.watched_at_unix).reverse.uniq(&.video_id).first(MAX_SEEDS)
+    seeds = seeds.sort_by(&.watched_at_unix).reverse!.uniq!(&.video_id).first(MAX_SEEDS)
     PG_DB.transaction do |txn|
       conn = txn.connection
       conn.exec("DELETE FROM recommendation_seeds WHERE email = $1", email)
@@ -350,7 +350,7 @@ module Invidious::Database::RecommendationSeeds
         request = <<-SQL
           INSERT INTO recommendation_seeds (email, video_id, video_title, watched_at, locale, region, keywords, watched_seconds, completion)
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-        SQL
+          SQL
 
         conn.exec(request, email, seed.video_id, seed.video_title, Time.unix(seed.watched_at_unix), seed.locale, seed.region, [] of String, seed.watched_seconds.clamp(0, 604800), seed.completion.clamp(0.0, 1.0))
       end
@@ -365,7 +365,7 @@ module Invidious::Database::RecommendationSeeds
     PG_DB.exec(<<-SQL)
       DELETE FROM recommendation_seeds rs
       WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.email = rs.email)
-    SQL
+      SQL
   end
 
   PRUNE_BUFFER = 20
@@ -383,7 +383,7 @@ module Invidious::Database::RecommendationSeeds
           ORDER BY watched_at DESC
           LIMIT $2
         )
-    SQL
+      SQL
 
     PG_DB.exec(request, email, MAX_SEEDS)
   end
@@ -418,7 +418,7 @@ module Invidious::Database::RecommendationFeedback
       SELECT * FROM recommendation_feedback
       WHERE email = $1
       ORDER BY updated DESC
-    SQL
+      SQL
 
     PG_DB.query_all(request, email, as: Invidious::Database::RecommendationFeedbackRecord)
   end
@@ -441,14 +441,14 @@ module Invidious::Database::RecommendationFeedback
     PG_DB.exec(<<-SQL)
       DELETE FROM recommendation_feedback rf
       WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.email = rf.email)
-    SQL
+      SQL
   end
 
   private def delete(email : String, action : String, target_type : String, target_id : String)
     request = <<-SQL
       DELETE FROM recommendation_feedback
       WHERE email = $1 AND action = $2 AND target_type = $3 AND target_id = $4
-    SQL
+      SQL
 
     PG_DB.exec(request, email, action, target_type, target_id)
   end
@@ -459,7 +459,7 @@ module Invidious::Database::RecommendationFeedback
       VALUES ($1, $2, $3, $4, now())
       ON CONFLICT (email, action, target_type, target_id) DO UPDATE
       SET updated = now()
-    SQL
+      SQL
 
     db.exec(request, email, action, target_type, target_id)
   end
@@ -475,7 +475,7 @@ module Invidious::Database::VideoRecommendations
       ON CONFLICT (source_video_id) DO UPDATE
       SET updated = now(),
           recommendations = $2
-    SQL
+      SQL
 
     PG_DB.exec(request, source_video_id, recommendations.to_json)
     Invidious::Database::RecommendationCandidates.upsert(recommendations)
@@ -487,7 +487,7 @@ module Invidious::Database::VideoRecommendations
     request = <<-SQL
       SELECT * FROM video_recommendations
       WHERE source_video_id = ANY($1)
-    SQL
+      SQL
 
     PG_DB.query_all(request, source_ids, as: Invidious::Database::RecommendationSnapshotRecord)
   end
@@ -506,7 +506,7 @@ module Invidious::Database::RecommendationCaches
       SELECT * FROM recommendation_feed_generations
       WHERE email = $1 AND generation = $2 AND mode = $3 AND page_size = $4
         AND updated >= now() - interval '1 day'
-    SQL
+      SQL
   end
 
   def upsert(email : String, fingerprint : String, items : Array(Invidious::Recommendations::Video), mode : String = "balanced", page_size : Int32 = 40, generation : String = Random::Secure.hex(12))
@@ -517,12 +517,12 @@ module Invidious::Database::RecommendationCaches
         VALUES ($1, $2, now(), $3, $4, $5, $6)
         ON CONFLICT (email, mode) DO UPDATE SET fingerprint = $2,
           updated = now(), items = $3, page_size = $5, generation = $6
-      SQL
+        SQL
       conn.exec(<<-SQL, email, fingerprint, items.to_json, mode, page_size, generation)
         INSERT INTO recommendation_feed_generations (email, fingerprint, updated, items, mode, page_size, generation)
         VALUES ($1, $2, now(), $3, $4, $5, $6)
         ON CONFLICT (email, generation) DO NOTHING
-      SQL
+        SQL
     end
     generation
   end
@@ -556,7 +556,7 @@ module Invidious::Database::RecommendationImpressions
       INSERT INTO recommendation_impressions (email, video_id, shown_at)
         SELECT $1, unnest($2::text[]), now()
       ON CONFLICT (email, video_id) DO UPDATE SET shown_at = now()
-    SQL
+      SQL
   end
 
   def select_recent(email : String) : Set(String)

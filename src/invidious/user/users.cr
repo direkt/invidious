@@ -20,53 +20,53 @@ module Invidious::User::Users
 
   private def subscription_view_with_length_sql(view_name : String)
     <<-SQL
-    (
-      SELECT
-        cv.id,
-        cv.title,
-        cv.published,
-        cv.updated,
-        cv.ucid,
-        cv.author,
-        CASE
-          WHEN cv2.length_seconds > 0 THEN cv2.length_seconds
-          WHEN cv.length_seconds > 0 THEN cv.length_seconds
-          ELSE COALESCE((v.info::jsonb ->> 'lengthSeconds')::int, 0)
-        END AS length_seconds,
-        cv.live_now,
-        cv.premiere_timestamp,
-        cv.views
-      FROM #{view_name} cv
-      LEFT JOIN channel_videos cv2
-        ON cv2.id = cv.id
-      LEFT JOIN videos v
-        ON v.id = cv.id
-    ) AS cv
-  SQL
+      (
+        SELECT
+          cv.id,
+          cv.title,
+          cv.published,
+          cv.updated,
+          cv.ucid,
+          cv.author,
+          CASE
+            WHEN cv2.length_seconds > 0 THEN cv2.length_seconds
+            WHEN cv.length_seconds > 0 THEN cv.length_seconds
+            ELSE COALESCE((v.info::jsonb ->> 'lengthSeconds')::int, 0)
+          END AS length_seconds,
+          cv.live_now,
+          cv.premiere_timestamp,
+          cv.views
+        FROM #{view_name} cv
+        LEFT JOIN channel_videos cv2
+          ON cv2.id = cv.id
+        LEFT JOIN videos v
+          ON v.id = cv.id
+      ) AS cv
+      SQL
   end
 
   private def channel_videos_with_length_sql
     <<-SQL
-    (
-      SELECT
-        cv.id,
-        cv.title,
-        cv.published,
-        cv.updated,
-        cv.ucid,
-        cv.author,
-        CASE
-          WHEN cv.length_seconds > 0 THEN cv.length_seconds
-          ELSE COALESCE((v.info::jsonb ->> 'lengthSeconds')::int, 0)
-        END AS length_seconds,
-        cv.live_now,
-        cv.premiere_timestamp,
-        cv.views
-      FROM channel_videos cv
-      LEFT JOIN videos v
-        ON v.id = cv.id
-    ) AS cv
-  SQL
+      (
+        SELECT
+          cv.id,
+          cv.title,
+          cv.published,
+          cv.updated,
+          cv.ucid,
+          cv.author,
+          CASE
+            WHEN cv.length_seconds > 0 THEN cv.length_seconds
+            ELSE COALESCE((v.info::jsonb ->> 'lengthSeconds')::int, 0)
+          END AS length_seconds,
+          cv.live_now,
+          cv.premiere_timestamp,
+          cv.views
+        FROM channel_videos cv
+        LEFT JOIN videos v
+          ON v.id = cv.id
+      ) AS cv
+      SQL
   end
 
   def create_user(sid, email, password)
@@ -97,10 +97,10 @@ module Invidious::User::Users
 
     PG_DB.query_all(
       <<-SQL,
-      SELECT * FROM channel_videos
-      WHERE ucid = ANY($1) AND live_now = true
-      ORDER BY published DESC, id DESC
-    SQL
+        SELECT * FROM channel_videos
+        WHERE ucid = ANY($1) AND live_now = true
+        ORDER BY published DESC, id DESC
+        SQL
       user.subscriptions, as: ChannelVideo
     )
   rescue ex
@@ -116,15 +116,15 @@ module Invidious::User::Users
     # are not excluded — RefreshRecentViewsJob fills them in over time.
     PG_DB.query_all(
       <<-SQL,
-      SELECT * FROM channel_videos
-      WHERE ucid = ANY($1)
-        AND published > now() - interval '7 days'
-        AND live_now = false
-        AND (premiere_timestamp IS NULL OR premiere_timestamp <= now())
-      ORDER BY (COALESCE(views, 0)::float8 / GREATEST(EXTRACT(EPOCH FROM (now() - published)) / 3600.0, 1.0)) DESC,
-               published DESC
-      LIMIT $2
-    SQL
+        SELECT * FROM channel_videos
+        WHERE ucid = ANY($1)
+          AND published > now() - interval '7 days'
+          AND live_now = false
+          AND (premiere_timestamp IS NULL OR premiere_timestamp <= now())
+        ORDER BY (COALESCE(views, 0)::float8 / GREATEST(EXTRACT(EPOCH FROM (now() - published)) / 3600.0, 1.0)) DESC,
+                 published DESC
+        LIMIT $2
+        SQL
       user.subscriptions, max_results, as: ChannelVideo
     )
   rescue ex
@@ -147,11 +147,11 @@ module Invidious::User::Users
     if user.preferences.notifications_only
       notifications = PG_DB.query_all(
         <<-SQL,
-        SELECT * FROM #{channel_videos_with_length_sql}
-        WHERE ucid = ANY($1) AND id = ANY($2)
-          AND (length_seconds = 0 OR length_seconds > $3)
-        ORDER BY #{SUBSCRIPTION_ORDER_SQL}
-      SQL
+          SELECT * FROM #{channel_videos_with_length_sql}
+          WHERE ucid = ANY($1) AND id = ANY($2)
+            AND (length_seconds = 0 OR length_seconds > $3)
+          ORDER BY #{SUBSCRIPTION_ORDER_SQL}
+          SQL
         ucids, notification_ids, shorts_threshold, as: ChannelVideo
       )
       apply_subscription_sort!(notifications, user.preferences.sort)
@@ -164,19 +164,19 @@ module Invidious::User::Users
                if user.preferences.unseen_only && !watched.empty?
                  PG_DB.query_all(
                    <<-SQL,
-          SELECT DISTINCT ON (ucid) * FROM #{channel_videos_with_length_sql}
-          WHERE ucid = ANY($1) AND NOT id = ANY($2)
-          ORDER BY #{SUBSCRIPTION_DISTINCT_ORDER_SQL}
-        SQL
+                     SELECT DISTINCT ON (ucid) * FROM #{channel_videos_with_length_sql}
+                     WHERE ucid = ANY($1) AND NOT id = ANY($2)
+                     ORDER BY #{SUBSCRIPTION_DISTINCT_ORDER_SQL}
+                     SQL
                    ucids, watched, as: ChannelVideo
                  )
                else
                  PG_DB.query_all(
                    <<-SQL,
-          SELECT DISTINCT ON (ucid) * FROM #{channel_videos_with_length_sql}
-          WHERE ucid = ANY($1)
-          ORDER BY #{SUBSCRIPTION_DISTINCT_ORDER_SQL}
-        SQL
+                     SELECT DISTINCT ON (ucid) * FROM #{channel_videos_with_length_sql}
+                     WHERE ucid = ANY($1)
+                     ORDER BY #{SUBSCRIPTION_DISTINCT_ORDER_SQL}
+                     SQL
                    ucids, as: ChannelVideo
                  )
                end.tap do |rows|
@@ -186,23 +186,23 @@ module Invidious::User::Users
              elsif user.preferences.unseen_only && !watched.empty?
                PG_DB.query_all(
                  <<-SQL,
-        SELECT * FROM #{channel_videos_with_length_sql}
-        WHERE ucid = ANY($1) AND NOT id = ANY($2)
-          AND (length_seconds = 0 OR length_seconds > $3)
-        ORDER BY #{SUBSCRIPTION_ORDER_SQL}
-        LIMIT $4 OFFSET $5
-      SQL
+                   SELECT * FROM #{channel_videos_with_length_sql}
+                   WHERE ucid = ANY($1) AND NOT id = ANY($2)
+                     AND (length_seconds = 0 OR length_seconds > $3)
+                   ORDER BY #{SUBSCRIPTION_ORDER_SQL}
+                   LIMIT $4 OFFSET $5
+                   SQL
                  ucids, watched, shorts_threshold, limit, offset, as: ChannelVideo
                )
              else
                PG_DB.query_all(
                  <<-SQL,
-        SELECT * FROM #{channel_videos_with_length_sql}
-        WHERE ucid = ANY($1)
-          AND (length_seconds = 0 OR length_seconds > $2)
-        ORDER BY #{SUBSCRIPTION_ORDER_SQL}
-        LIMIT $3 OFFSET $4
-      SQL
+                   SELECT * FROM #{channel_videos_with_length_sql}
+                   WHERE ucid = ANY($1)
+                     AND (length_seconds = 0 OR length_seconds > $2)
+                   ORDER BY #{SUBSCRIPTION_ORDER_SQL}
+                   LIMIT $3 OFFSET $4
+                   SQL
                  ucids, shorts_threshold, limit, offset, as: ChannelVideo
                )
              end
@@ -246,7 +246,6 @@ module Invidious::User::Users
     notification_ids = Invidious::Database::Users.select_notifications(user)
     view_name = "subscriptions_#{sha256(user.email)}"
     notifications = [] of ChannelVideo
-    page_size = 0
 
     begin
       videos, notifications, page_size = get_subscription_feed_from_view(user, view_name, limit, offset, notification_ids)
@@ -386,7 +385,6 @@ module Invidious::User::Users
         notifications.sort_by!(&.author)
       when "channel name - reverse"
         notifications.sort_by!(&.author).reverse!
-      else nil # Ignore
       end
 
       notifications = notifications[offset, limit]? || [] of ChannelVideo
@@ -431,7 +429,6 @@ module Invidious::User::Users
       videos.sort_by!(&.author)
     when "channel name - reverse"
       videos.sort_by!(&.author).reverse!
-    else nil # Ignore
     end
 
     if user.preferences.latest_only

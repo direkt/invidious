@@ -13,12 +13,12 @@ module Invidious::Database::Migrations
           channels text[] NOT NULL DEFAULT ARRAY[]::text[],
           PRIMARY KEY (email, name)
         )
-      SQL
+        SQL
 
       conn.exec <<-SQL
         CREATE INDEX IF NOT EXISTS subscription_groups_email_idx
           ON public.subscription_groups (email)
-      SQL
+        SQL
     end
   end
 end

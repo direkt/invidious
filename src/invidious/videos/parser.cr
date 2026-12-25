@@ -23,7 +23,7 @@ module Invidious::Videos::Parser
       extract_text(overlay.dig?("thumbnailOverlayTimeStatusRenderer", "text"))
     end
 
-    return nil if overlay_text.try(&.upcase) == "SHORTS"
+    return if overlay_text.try(&.upcase) == "SHORTS"
 
     # Both have "short", so the "long" option shouldn't be required
     channel_info = (related["shortBylineText"]? || related["longBylineText"]?)

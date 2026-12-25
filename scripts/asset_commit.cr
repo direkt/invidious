@@ -3,7 +3,7 @@ require "digest/sha256"
 assets_dir = ARGV[0]? || "assets"
 digest = Digest::SHA256.new
 
-Dir.glob("#{assets_dir}/**/*").select { |file| File.file?(file) }.sort.each do |file|
+Dir.glob("#{assets_dir}/**/*").select { |file| File.file?(file) }.sort!.each do |file|
   digest.update(file.lchop("#{assets_dir}/"))
   digest.update("\0")
   digest.update(Digest::SHA256.hexdigest(File.read(file)))

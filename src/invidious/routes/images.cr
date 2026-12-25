@@ -1,12 +1,12 @@
 module Invidious::Routes::Images
   private COVER_THUMBNAIL_NAMES         = ["maxres", "maxresdefault", "sddefault", "hqdefault", "mqdefault", "default"] of String
   private MISSING_THUMBNAIL_PLACEHOLDER = <<-SVG
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" width="320" height="180" preserveAspectRatio="none" role="img" aria-label="Thumbnail unavailable">
-    <rect width="320" height="180" fill="#e5e7eb"/>
-    <rect x="1.5" y="1.5" width="317" height="177" rx="10" fill="none" stroke="#9ca3af" stroke-width="3" stroke-dasharray="8 7"/>
-    <path d="M132 66v48l42-24z" fill="#6b7280"/>
-  </svg>
-  SVG
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" width="320" height="180" preserveAspectRatio="none" role="img" aria-label="Thumbnail unavailable">
+      <rect width="320" height="180" fill="#e5e7eb"/>
+      <rect x="1.5" y="1.5" width="317" height="177" rx="10" fill="none" stroke="#9ca3af" stroke-width="3" stroke-dasharray="8 7"/>
+      <path d="M132 66v48l42-24z" fill="#6b7280"/>
+    </svg>
+    SVG
 
   # Avatars, banners and other large image assets.
   def self.ggpht(env)

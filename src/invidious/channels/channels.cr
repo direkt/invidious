@@ -256,7 +256,7 @@ module Invidious::Channels::Channels
       end
 
     # Also fetch the first page of shorts so they get proper duration
-    shorts, shorts_continuation = IV::Channel::Tabs.get_shorts(channel)
+    shorts, _ = IV::Channel::Tabs.get_shorts(channel)
 
     shorts
       .select(SearchVideo)

@@ -168,7 +168,7 @@ module Invidious::Database::ChannelVideos
         WHEN EXISTS (SELECT 1 FROM upsert) THEN 'MetadataUpdated'
         ELSE 'Unchanged'
       END AS upsert_result
-    SQL
+      SQL
 
     result = UpsertResult.parse(PG_DB.query_one(request, *video.to_tuple, as: String))
 

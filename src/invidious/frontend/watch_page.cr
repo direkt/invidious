@@ -3,7 +3,7 @@ module Invidious::Frontend::WatchPage
 
   def player_hls_manifest(video : Video, fmt_stream : Array(Hash(String, JSON::Any)), quality : String) : String?
     hlsvp = video.hls_manifest_url
-    return nil if hlsvp.nil?
+    return if hlsvp.nil?
 
     return hlsvp if video.live_now
     return hlsvp if video.post_live_dvr && (quality == "dash" || fmt_stream.empty?)
