@@ -93,10 +93,20 @@ end
 HOST_URL           = make_host_url(Kemal.config)
 MAX_ITEMS_PER_PAGE = 1500
 
-CURRENT_BRANCH  = {{ "#{`git branch | sed -n '/* /s///p'`.strip}" }}
-CURRENT_COMMIT  = {{ "#{`git rev-list HEAD --max-count=1 --abbrev-commit`.strip}" }}
-CURRENT_VERSION = {{ "#{`git log -1 --format=%ci | awk '{print $1}' | sed s/-/./g`.strip}" }}
-CURRENT_TAG     = {{ "#{`git tag --points-at HEAD`.strip}" }}
+{% if flag?(:external_build_info) %}
+  # Set by the Dockerfile, which writes this file outside of the compile step.
+  BUILD_INFO = Invidious::BuildInfo.load("build_info.txt")
+
+  CURRENT_BRANCH  = BUILD_INFO["branch"]
+  CURRENT_COMMIT  = BUILD_INFO["commit"]
+  CURRENT_VERSION = BUILD_INFO["version"]
+  CURRENT_TAG     = BUILD_INFO["tag"]
+{% else %}
+  CURRENT_BRANCH  = {{ "#{`git branch | sed -n '/* /s///p'`.strip}" }}
+  CURRENT_COMMIT  = {{ "#{`git rev-list HEAD --max-count=1 --abbrev-commit`.strip}" }}
+  CURRENT_VERSION = {{ "#{`git log -1 --format=%ci | awk '{print $1}' | sed s/-/./g`.strip}" }}
+  CURRENT_TAG     = {{ "#{`git tag --points-at HEAD`.strip}" }}
+{% end %}
 
 SOFTWARE = {
   "name"    => "invidious",
@@ -178,9 +188,10 @@ Invidious::Database.check_integrity(CONFIG)
   {% puts "\nDone checking player dependencies, now compiling Invidious...\n" %}
 {% end %}
 
-# Version the files included in this build, including uncommitted custom assets
-# and the player dependencies resolved above.
-ASSET_COMMIT = {{ run("../scripts/asset_commit.cr") }}
+# Version the asset URLs by the files being served, including uncommitted custom
+# assets and the player dependencies. Computed at startup so that editing an
+# asset doesn't require recompiling.
+ASSET_COMMIT = Invidious::BuildInfo.asset_version("assets")
 
 # Start jobs
 

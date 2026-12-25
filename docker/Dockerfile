@@ -34,14 +34,23 @@ ARG OPENSSL_VERSION
 COPY --from=openssl-builder /openssl-${OPENSSL_VERSION}/include /openssl-${OPENSSL_VERSION}/include
 COPY --from=openssl-builder /openssl-${OPENSSL_VERSION}/*.a /openssl-${OPENSSL_VERSION}/*.pc /openssl-${OPENSSL_VERSION}/
 
-# Fetched in its own stage so that it runs alongside the others. As a macro of
-# the main program, the script would first be compiled in release mode.
+# Git metadata and player dependencies are prepared in their own stages, so that
+# commits and CSS/JS edits don't invalidate the compile step below.
+FROM dependabot-crystal AS build-info
+WORKDIR /invidious
+COPY ./.git/ ./.git/
+RUN { \
+        echo "branch=$(git branch | sed -n '/* /s///p')"; \
+        echo "commit=$(git rev-list HEAD --max-count=1 --abbrev-commit)"; \
+        echo "version=$(git log -1 --format=%ci | awk '{print $1}' | sed s/-/./g)"; \
+        echo "tag=$(git tag --points-at HEAD | head -n 1)"; \
+    } > /build_info.txt && grep -q '^commit=.' /build_info.txt
+
 FROM dependabot-crystal AS player-dependencies
 WORKDIR /invidious
 COPY ./scripts/fetch-player-dependencies.cr ./scripts/
 COPY ./videojs-dependencies.yml ./videojs-dependencies.yml
-COPY ./assets/videojs/ ./assets/videojs/
-RUN crystal run ./scripts/fetch-player-dependencies.cr
+RUN mkdir -p assets/videojs && crystal run ./scripts/fetch-player-dependencies.cr
 
 FROM dependabot-crystal AS builder
 
@@ -56,14 +65,6 @@ COPY ./shard.lock ./shard.lock
 RUN shards install --production
 
 COPY ./src/ ./src/
-# TODO: .git folder is required for building – this is destructive.
-# See definition of CURRENT_BRANCH, CURRENT_COMMIT and CURRENT_VERSION.
-COPY ./.git/ ./.git/
-
-# Required by the macros that hash the assets and list the JS licenses
-COPY ./scripts/ ./scripts/
-COPY ./assets/ ./assets/
-COPY --from=player-dependencies /invidious/assets/videojs/ ./assets/videojs/
 
 RUN crystal spec --warnings all \
     --link-flags "-lxml2 -llzma"
@@ -75,14 +76,14 @@ RUN --mount=type=cache,target=/root/.cache/crystal if [[ "${release}" == 1 ]] ; 
         PKG_CONFIG_PATH=/openssl-${OPENSSL_VERSION} \
         crystal build ./src/invidious.cr \
         --release \
+        -Dskip_videojs_download -Dexternal_build_info \
         --static --warnings all \
-        -Dskip_videojs_download \
         --link-flags "-lxml2 -llzma"; \
     else \
         PKG_CONFIG_PATH=/openssl-${OPENSSL_VERSION} \
         crystal build ./src/invidious.cr \
+        -Dskip_videojs_download -Dexternal_build_info \
         --static --warnings all \
-        -Dskip_videojs_download \
         --link-flags "-lxml2 -llzma"; \
     fi
 
@@ -96,8 +97,10 @@ RUN mv -n config/config.example.yml config/config.yml
 RUN sed -i 's/host: \(127.0.0.1\|localhost\)/host: invidious-db/' config/config.yml
 COPY ./config/sql/ ./config/sql/
 COPY ./locales/ ./locales/
-COPY --from=builder /invidious/assets ./assets/
 COPY --from=builder /invidious/invidious .
+COPY ./assets/ ./assets/
+COPY --from=player-dependencies /invidious/assets/videojs/ ./assets/videojs/
+COPY --from=build-info /build_info.txt ./build_info.txt
 RUN chmod o+rX -R ./assets ./config ./locales
 
 EXPOSE 3000

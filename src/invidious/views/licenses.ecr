@@ -177,9 +177,13 @@
             </td>
         </tr>
 
-        <%- {% for row in run("../../../scripts/generate_js_licenses.cr").stringify.split('\n') %} %>
-            <%-= {{row.id}} -%>
-        <% {% end %} -%>
+        <%- Invidious::BuildInfo.licensed_scripts("assets").each do |path| -%>
+        <tr>
+            <td><a href="/<%= HTML.escape(path) %>"><%= HTML.escape(File.basename(path)) %></a></td>
+            <td><a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0</a></td>
+            <td><a href="<%= HTML.escape(path) %>"><%= I18n.translate(locale, "source") %></a></td>
+        </tr>
+        <%- end -%>
     </table>
 </body>
 </html>

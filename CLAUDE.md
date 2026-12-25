@@ -26,7 +26,7 @@ Crystal ≥ 1.10, tested in CI against 1.14.1–1.18.2. Everything is driven fro
 
 Player assets are downloaded at compile time by `scripts/fetch-player-dependencies.cr` (driven from `videojs-dependencies.yml`). This runs via a Crystal macro in `src/invidious.cr`, so compilation triggers a network fetch unless `-Dskip_videojs_download` is set. `-Dminified_player_dependencies` selects minified builds.
 
-The main binary baking in git metadata (`CURRENT_BRANCH`, `CURRENT_COMMIT`, `CURRENT_VERSION`, `ASSET_COMMIT`) at compile time means builds require a `.git` directory — relevant when building in Docker.
+Builds require a `.git` directory. A plain `crystal build` bakes the git metadata (`CURRENT_BRANCH`, `CURRENT_COMMIT`, `CURRENT_VERSION`, `CURRENT_TAG`) into the binary. The Dockerfile instead writes it to `build_info.txt` in a separate stage and compiles with `-Dexternal_build_info`, so commits don't trigger a recompile. `ASSET_COMMIT` is computed from `assets/` at startup, so CSS/JS edits need an image rebuild (seconds) and a restart, but no compile.
 
 ## Architecture
 
