@@ -361,6 +361,12 @@ Spectator.describe "Recommendation discovery persistence" do
     expect(Invidious::Database::VideoEmbeddings.select_pending(10).map(&.video_id)).not_to contain(pending.video_id)
   end
 
+  it "drops the unused vector index when migrating" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    indexes = PG_DB.query_all("SELECT indexname FROM pg_indexes WHERE tablename = 'video_embeddings'", as: String)
+    expect(indexes).to eq(["video_embeddings_pkey"])
+  end
+
   it "retrieves eligible neighbors even when subscriptions, old videos, shorts and blocks dominate similarity" do
     Invidious::Database::Migrator.new(PG_DB).migrate
     seed = recommendation_test_item(100)
