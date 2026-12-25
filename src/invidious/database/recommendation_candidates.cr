@@ -11,7 +11,11 @@ module Invidious::Database::RecommendationCandidates
   end
 
   def sync_sources
+    # Casting videos.info is expensive, so do it once per row, not per field.
     ingest_sql(<<-SQL)
+      WITH parsed_videos AS MATERIALIZED (
+        SELECT id, info::jsonb AS info FROM videos
+      )
       SELECT jsonb_build_object(
         'id', id, 'title', title, 'author', author, 'ucid', ucid,
         'published_unix', EXTRACT(EPOCH FROM published)::bigint,
@@ -20,16 +24,16 @@ module Invidious::Database::RecommendationCandidates
       ) AS item FROM channel_videos
       UNION ALL
       SELECT jsonb_build_object(
-        'id', id, 'title', info::jsonb->>'title', 'author', info::jsonb->>'author', 'ucid', info::jsonb->>'ucid',
-        'published_unix', EXTRACT(EPOCH FROM (info::jsonb->>'published')::timestamptz)::bigint,
-        'length_seconds', (info::jsonb->>'lengthSeconds')::integer,
-        'live_now', info::jsonb->>'videoType' = 'Livestream', 'views', (info::jsonb->>'views')::bigint,
+        'id', id, 'title', info->>'title', 'author', info->>'author', 'ucid', info->>'ucid',
+        'published_unix', EXTRACT(EPOCH FROM (info->>'published')::timestamptz)::bigint,
+        'length_seconds', (info->>'lengthSeconds')::integer,
+        'live_now', info->>'videoType' = 'Livestream', 'views', (info->>'views')::bigint,
         'metadata_source', 'video_catalog',
-        'description', left(coalesce(nullif(info::jsonb->>'description',''),info::jsonb->>'shortDescription'),320),
-        'genre', info::jsonb->>'genre', 'keywords', left(array_to_string(ARRAY(
-          SELECT jsonb_array_elements_text(info::jsonb->'keywords') LIMIT 8), ', '), 160),
-        'subscriber_count', info::jsonb->>'subCountText'
-      ) AS item FROM videos
+        'description', left(coalesce(nullif(info->>'description',''),info->>'shortDescription'),320),
+        'genre', info->>'genre', 'keywords', left(array_to_string(ARRAY(
+          SELECT jsonb_array_elements_text(info->'keywords') LIMIT 8), ', '), 160),
+        'subscriber_count', info->>'subCountText'
+      ) AS item FROM parsed_videos
       UNION ALL
       SELECT item FROM video_recommendations,
         LATERAL jsonb_array_elements(recommendations::jsonb) AS item

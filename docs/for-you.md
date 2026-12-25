@@ -68,9 +68,10 @@ topic after a day. Legacy watches without progress never count as abandoned.
 Migration 20 removes watch IDs, titles of watched videos, explanations and
 ranking fields from shared catalog records. New writes use an allowlist of
 video metadata. The embedder processes title, author and available keywords,
-category and a description excerpt. The catalog job runs every three minutes
-and repairs up to four incomplete entries per cycle. Failures back off up to
-30 days. Set `jobs.recommendation_catalog.enable` to false to disable it.
+category and a description excerpt. The catalog job copies subscription uploads
+and cached videos into the catalog every 30 minutes, so a new upload can take
+that long to reach For You. Every three minutes it repairs up to four incomplete
+entries. Failures back off up to 30 days. Set `jobs.recommendation_catalog.enable` to false to disable it.
 
 ## Pagination and refresh
 

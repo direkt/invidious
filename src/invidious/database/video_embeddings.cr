@@ -55,6 +55,8 @@ module Invidious::Database::VideoEmbeddings
 
   # Queue all catalog discoveries, including search/trending videos that never
   # entered channel_videos. Prefer canonical title+author text deterministically.
+  # Reference catalog_text only once: a second use makes Postgres write the
+  # text of the whole catalog to a temp file on every call.
   def select_pending(limit : Int32) : Array(PendingEmbedding)
     return [] of PendingEmbedding if limit <= 0
     request = <<-SQL
@@ -68,7 +70,8 @@ module Invidious::Database::VideoEmbeddings
       ), seed_text AS (
         SELECT DISTINCT ON (video_id) video_id, video_title AS text, 30 AS priority
         FROM recommendation_seeds rs
-        WHERE video_title <> '' AND NOT EXISTS (SELECT 1 FROM catalog_text ct WHERE ct.video_id = rs.video_id)
+        WHERE video_title <> '' AND NOT EXISTS (
+          SELECT 1 FROM recommendation_candidates rc WHERE rc.video_id = rs.video_id AND COALESCE(rc.item->>'title', '') <> '')
         ORDER BY video_id, watched_at DESC, video_title
       ), texts AS (
         SELECT * FROM catalog_text UNION ALL SELECT * FROM seed_text

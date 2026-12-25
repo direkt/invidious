@@ -5,7 +5,10 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
   # including search/trending candidates outside channel_videos, and pushes them
   # through the embedder sidecar in batches.
 
-  IDLE_SLEEP_SECONDS = 120
+  # Finding pending videos scans the whole catalog, so once the queue is empty,
+  # wait a while. New uploads only reach the catalog every 30 minutes anyway.
+  IDLE_SLEEP_SECONDS  = 600
+  ERROR_SLEEP_SECONDS = 120
 
   def begin
     loop do
@@ -13,6 +16,7 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
       total_embedded = 0
       total_skipped = 0
       embedder_errors = 0
+      queue_empty = false
       cycle_target = CONFIG.embedder_job_batch_limit.clamp(1, 10_000)
       batch_size = CONFIG.embedder_batch_size.clamp(1, 256)
 
@@ -21,6 +25,7 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
           remaining = cycle_target - total_embedded - total_skipped
           take = {remaining, batch_size}.min
           pending = Invidious::Database::VideoEmbeddings.select_pending(take)
+          queue_empty = pending.size < take
           break if pending.empty?
 
           begin
@@ -52,6 +57,8 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
               total_skipped += 1
             end
           end
+
+          break if queue_empty
         end
       rescue ex
         LOGGER.warn("EmbedVideosJob: cycle aborted: #{ex.message}")
@@ -63,7 +70,9 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
         LOGGER.info("EmbedVideosJob: embedded=#{total_embedded} skipped=#{total_skipped} errors=#{embedder_errors} total_stored=#{total_count} elapsed=#{elapsed}s")
       end
 
-      sleep_seconds = if total_embedded == 0
+      sleep_seconds = if embedder_errors > 0
+                        ERROR_SLEEP_SECONDS
+                      elsif queue_empty || total_embedded == 0
                         IDLE_SLEEP_SECONDS
                       else
                         CONFIG.embedder_job_interval.clamp(5, 3600)
