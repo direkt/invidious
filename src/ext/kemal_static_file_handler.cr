@@ -34,7 +34,6 @@
 private def multipart(file, env : HTTP::Server::Context)
   # See http://httpwg.org/specs/rfc7233.html
   fileb = file.size
-  startb = 0
   endb = fileb - 1
   range = env.request.headers["Range"]
   if match = range.match(/\Abytes=(\d+)-(\d*)\z/)

@@ -37,10 +37,6 @@
                 var load_replies = t.getAttribute('data-load-replies') !== null;
                 get_youtube_replies(t, load_more, load_replies);
                 break;
-            case 'toggle_parent':
-                e.preventDefault();
-                toggle_parent(t);
-                break;
         }
     });
 

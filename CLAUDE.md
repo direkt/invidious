@@ -42,7 +42,7 @@ HTTP layer (Kemal):
 - `src/invidious/routing.cr` defines per-HTTP-method macros (`get`, `post`, …) that wire a path to `Controller.method(env)`. `Routing.register_all` is the master list; it calls per-area registrars (`register_user_routes`, `register_api_v1_routes`, `register_video_playback_routes`, `register_companion_routes`, etc.).
 - Controllers live in `src/invidious/routes/` (one file per area, e.g. `watch.cr`, `channels.cr`, `feeds.cr`, `video_playback.cr`, `companion.cr`). The JSON API is `src/invidious/routes/api/v1/*.cr` plus `api/manifest.cr` for DASH/HLS.
 - ECR views live in `src/invidious/views/`. `template.ecr` is the outer layout; pages and partials are rendered with Kemal's `render` and have access to locals via method args from the controller.
-- Request-scoped middleware and static-file handling: `src/invidious/helpers/handlers.cr`, `src/invidious/http_server/`, `src/invidious/ext/kemal_static_file_handler.cr` (a patched Kemal handler — it's loaded explicitly right after `require "kemal"`).
+- Request-scoped middleware and static-file handling: `src/invidious/helpers/handlers.cr`, `src/invidious/http_server/`, `src/ext/kemal_static_file_handler.cr` (a patched Kemal handler — it's loaded explicitly right after `require "kemal"`).
 
 Domain modules under `src/invidious/`:
 

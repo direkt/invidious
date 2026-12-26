@@ -28,12 +28,6 @@ module Invidious::Database::VideoEmbeddings
       SQL
   end
 
-  def upsert_many(entries : Array(Tuple(String, String, Array(Float32))))
-    entries.each do |(video_id, fingerprint, embedding)|
-      upsert(video_id, fingerprint, embedding)
-    end
-  end
-
   def count : Int64
     PG_DB.query_one("SELECT COUNT(*) FROM video_embeddings", as: Int64)
   rescue

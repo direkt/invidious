@@ -453,56 +453,8 @@ module Invidious::Routes::VideoPlayback
   # so we have a mechanism here to redirect to the latest version
   def self.latest_version(env)
     return Errors.error_template(403, Config::NO_PLAYER_BACKEND_MESSAGE) if !CONFIG.player_backend?
-    if CONFIG.invidious_companion.present?
-      invidious_companion = CONFIG.invidious_companion.sample
-      return env.redirect "#{invidious_companion.public_url}/latest_version?#{env.params.query}"
-    end
 
-    id = env.params.query["id"]?
-    itag = env.params.query["itag"]?.try &.to_i?
-
-    # Sanity checks
-    unless id && validate_video_id(id)
-      return Errors.error_template(400, InvalidVideoID.new(id))
-    end
-
-    if !itag.nil? && (itag <= 0 || itag >= 1000)
-      return Errors.error_template(400, "Invalid itag")
-    end
-
-    region = env.params.query["region"]?
-    local = (env.params.query["local"]? == "true")
-
-    title = env.params.query["title"]?
-
-    if title && CONFIG.disabled?("downloads")
-      return Errors.error_template(403, "Administrator has disabled this endpoint.")
-    end
-
-    begin
-      video = get_video(id, region: region)
-    rescue ex : NotFoundException
-      return Errors.error_template(404, ex)
-    rescue ex
-      return Errors.error_template(500, ex)
-    end
-
-    if itag.nil?
-      fmt = video.fmt_stream[-1]?
-    else
-      fmt = video.fmt_stream.find(nil) { |f| f["itag"].as_i == itag } || video.adaptive_fmts.find(nil) { |f| f["itag"].as_i == itag }
-    end
-    url = fmt.try &.["url"]?.try &.as_s
-
-    if !url
-      haltf env, status_code: 404
-    end
-
-    if local
-      url = URI.parse(url).request_target.not_nil!
-      url += "&title=#{URI.encode_www_form(title, space_to_plus: false)}" if title
-    end
-
-    return env.redirect url
+    invidious_companion = CONFIG.invidious_companion.sample
+    env.redirect "#{invidious_companion.public_url}/latest_version?#{env.params.query}"
   end
 end

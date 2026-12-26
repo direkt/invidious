@@ -221,26 +221,6 @@ module Invidious::Videos::Parser
     return params
   end
 
-  def try_fetch_streaming_data(id : String, client_config : YoutubeAPI::ClientConfig) : Hash(String, JSON::Any)?
-    LOGGER.debug("try_fetch_streaming_data: [#{id}] Using #{client_config.client_type} client.")
-    response = YoutubeAPI.player(video_id: id)
-
-    playability_status = response["playabilityStatus"]["status"]
-    LOGGER.debug("try_fetch_streaming_data: [#{id}] Got playabilityStatus == #{playability_status}.")
-
-    if id != response.dig?("videoDetails", "videoId")
-      # YouTube may return a different video player response than expected.
-      # See: https://github.com/TeamNewPipe/NewPipe/issues/8713
-      raise InfoException.new(
-        "The video returned by YouTube isn't the requested one. (#{client_config.client_type} client)"
-      )
-    elsif playability_status == "OK"
-      return response
-    else
-      return
-    end
-  end
-
   def parse_video_info(video_id : String, player_response : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
     # Top level elements
 

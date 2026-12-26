@@ -11,9 +11,6 @@ module Invidious::HttpServer
     # Internal follow-up requests to YouTube should use the redirect target
     # verbatim. Proxy-only params such as `host=` are for browser-facing URLs
     # and break signed path-style HLS segment URLs.
-    def redirect_request_target(raw_url : String) : String
-      redirect_request_target(URI.parse(raw_url))
-    end
 
     def redirect_request_target(raw_url : URI) : String
       raw_url.request_target

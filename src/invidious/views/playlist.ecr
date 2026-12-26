@@ -28,13 +28,13 @@
             </div>
         <%- else -%>
             <div class="pure-u">
-                <%- unless user && IV::Database::Playlists.subscribed?(playlist.id, user.email) -%>
-                    <a class="pure-button pure-button-secondary low-profile" dir="auto" href="/subscribe_playlist?list=<%= plid %>">
-                        <i class="icon ion-md-add"></i>&nbsp;<%= I18n.translate(locale, "Subscribe") %>
-                    </a>
-                <%- else -%>
+                <%- if user && IV::Database::Playlists.subscribed?(playlist.id, user.email) -%>
                     <a class="pure-button pure-button-secondary low-profile" dir="auto" href="/delete_playlist?list=<%= plid %>">
                         <i class="icon ion-md-trash"></i>&nbsp;<%= I18n.translate(locale, "Unsubscribe") %>
+                    </a>
+                <%- else -%>
+                    <a class="pure-button pure-button-secondary low-profile" dir="auto" href="/subscribe_playlist?list=<%= plid %>">
+                        <i class="icon ion-md-add"></i>&nbsp;<%= I18n.translate(locale, "Subscribe") %>
                     </a>
                 <%- end -%>
             </div>

@@ -91,12 +91,6 @@ struct ChannelVideo
     end
   end
 
-  def to_xml(locale, _xml : Nil = nil)
-    XML.build do |xml|
-      to_xml(locale, xml)
-    end
-  end
-
   def to_tuple
     {% begin %}
       {

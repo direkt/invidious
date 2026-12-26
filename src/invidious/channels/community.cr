@@ -134,7 +134,7 @@ module Invidious::Channels::Community
                 json.field "likeCount", like_count
                 json.field "replyCount", reply_count
                 json.field "commentId", post["postId"]? || post["commentId"]? || ""
-                json.field "authorIsChannelOwner", !author_id.nil? && author_id == ucid
+                json.field("authorIsChannelOwner", !author_id.nil? && author_id == ucid)
 
                 if attachment = post["backstageAttachment"]?
                   json.field "attachment" do

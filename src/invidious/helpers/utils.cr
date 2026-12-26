@@ -324,7 +324,7 @@ def parse_range(range)
   first, _, last = range.lchop("bytes=").partition(',').first.partition('-')
   if first.empty?
     suffix = last.to_i64?
-    return nil unless suffix && suffix > 0
+    return unless suffix && suffix > 0
     return -suffix, nil
   end
   {first.to_i64? || 0_i64, last.to_i64?}
