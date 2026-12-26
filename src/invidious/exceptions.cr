@@ -27,7 +27,6 @@ class BrokenTubeException < Exception
   end
 end
 
-# Exception threw when an element is not found.
 class NotFoundException < InfoException
 end
 
@@ -39,7 +38,6 @@ end
 class RetryOnceException < Exception
 end
 
-# Exception for invalid video IDs.
 class InvalidVideoID < InfoException
   getter id : String?
 

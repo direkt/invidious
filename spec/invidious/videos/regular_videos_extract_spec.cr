@@ -2,15 +2,11 @@ require "../../parsers_helper.cr"
 
 Spectator.describe "parse_video_info" do
   it "parses a regular video" do
-    # Enable mock
     _player = load_mock("video/regular_mrbeast.player")
     _next = load_mock("video/regular_mrbeast.next")
 
     raw_data = _player.merge!(_next)
     info = Invidious::Videos::Parser.parse_video_info("2isYuQZMbdU", raw_data)
-
-    # Some basic verifications
-    expect(typeof(info)).to eq(Hash(String, JSON::Any))
 
     expect(info["videoType"].as_s).to eq("Video")
 
@@ -28,7 +24,6 @@ Spectator.describe "parse_video_info" do
 
     # Extra video infos
 
-    expect(info["allowedRegions"].as_a).to_not be_empty
     expect(info["allowedRegions"].as_a.size).to eq(249)
 
     expect(info["allowedRegions"].as_a).to contain(
@@ -83,15 +78,11 @@ Spectator.describe "parse_video_info" do
   end
 
   it "parses a regular video with no descrition/comments" do
-    # Enable mock
     _player = load_mock("video/regular_no-description.player")
     _next = load_mock("video/regular_no-description.next")
 
     raw_data = _player.merge!(_next)
     info = Invidious::Videos::Parser.parse_video_info("iuevw6218F0", raw_data)
-
-    # Some basic verifications
-    expect(typeof(info)).to eq(Hash(String, JSON::Any))
 
     expect(info["videoType"].as_s).to eq("Video")
 
@@ -105,7 +96,6 @@ Spectator.describe "parse_video_info" do
 
     # Extra video infos
 
-    expect(info["allowedRegions"].as_a).to_not be_empty
     expect(info["allowedRegions"].as_a.size).to eq(249)
 
     expect(info["allowedRegions"].as_a).to contain(
@@ -114,7 +104,6 @@ Spectator.describe "parse_video_info" do
       "WF", "WS", "YE", "YT", "ZA", "ZM", "ZW"
     )
 
-    expect(info["keywords"].as_a).to_not be_empty
     expect(info["keywords"].as_a.size).to eq(4)
 
     expect(info["keywords"].as_a).to contain_exactly(
@@ -173,8 +162,6 @@ Spectator.describe "parse_video_info" do
 
     raw_data = _player.merge!(_next)
     info = Invidious::Videos::Parser.parse_video_info("no-videodetails-id", raw_data)
-
-    expect(typeof(info)).to eq(Hash(String, JSON::Any))
 
     # Title falls back to videoPrimaryInfoRenderer
     expect(info["title"].as_s).to eq("Chris Rea - Auberge")

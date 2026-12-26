@@ -22,7 +22,6 @@ module Invidious::Routes::Playlists
 
     user = env.get? "user"
     sid = env.get? "sid"
-    referer = get_referer(env)
 
     return env.redirect "/" if user.nil?
 
@@ -59,7 +58,6 @@ module Invidious::Routes::Playlists
     locale = env.get("preferences").as(Preferences).locale
 
     user = env.get? "user"
-    referer = get_referer(env)
 
     return env.redirect "/" if user.nil?
 
@@ -231,13 +229,11 @@ module Invidious::Routes::Playlists
     region = env.params.query["region"]? || preferences.region
 
     user = env.get? "user"
-    sid = env.get? "sid"
     referer = get_referer(env)
 
     return env.redirect "/" if user.nil?
 
     user = user.as(User)
-    sid = sid.as(String)
 
     plid = env.params.query["list"]?
     if !plid || !plid.starts_with?("IV")
@@ -395,7 +391,6 @@ module Invidious::Routes::Playlists
     locale = env.get("preferences").as(Preferences).locale
 
     user = env.get?("user").try &.as(User)
-    referer = get_referer(env)
 
     plid = env.params.query["list"]?.try &.gsub(/[^a-zA-Z0-9_-]/, "")
     plid ||= env.params.url["id"]?.try &.[2..]

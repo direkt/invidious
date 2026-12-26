@@ -41,8 +41,6 @@
                 e.preventDefault();
                 toggle_parent(t);
                 break;
-            default:
-                break;
         }
     });
 
@@ -142,9 +140,7 @@
         });
     }
 
-    // Handle keypresses
     addEventListener('keydown', function (event) {
-        // Ignore modifier keys
         if (event.ctrlKey || event.metaKey) return;
 
         // Ignore shortcuts if any text input is focused
@@ -157,7 +153,6 @@
             if (!allowed.test(focused_type)) return;
         }
 
-        // Focus search bar on '/'
         if (event.key === '/') {
             document.getElementById('searchbox').focus();
             event.preventDefault();

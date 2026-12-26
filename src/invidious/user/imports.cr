@@ -14,7 +14,6 @@ struct Invidious::User
       row_counter = 0
 
       rows.each do |row|
-        # Limit to 1200
         row_counter += 1
         break if row_counter > 1_200
 
@@ -32,10 +31,8 @@ struct Invidious::User
 
     # Parse a CSV Google Takeout - Youtube Playlist file
     def parse_playlist_export_csv(user : User, playlist_name : String, raw_input : String)
-      # Split the input into head and body content
       raw_head, raw_body = raw_input.split("\n", limit: 2, remove_empty: true)
 
-      # Create the playlist from the head content
       csv_head = CSV.new(raw_head.strip('\n'), headers: true)
       csv_head.next
       title = playlist_name
@@ -46,37 +43,33 @@ struct Invidious::User
       playlist = Invidious::Playlists::Playlists.create_playlist(title, privacy, user)
       Invidious::Database::Playlists.update_description(playlist.id, description)
 
-      # Add each video to the playlist from the body content
       csv_body = CSV.new(raw_body.strip('\n'), headers: false)
       csv_body.each do |row|
         video_id = row[0]
-        if playlist
-          next if !video_id
-          next if video_id == "Video Id"
+        next if video_id == "Video Id"
 
-          begin
-            video = get_video(video_id)
-          rescue
-            next
-          end
-          # Only an error was extracted (e.g. during a YouTube block): nothing to save
-          next if video.error_only?
-
-          playlist_video = PlaylistVideo.new({
-            title:          video.title,
-            id:             video.id,
-            author:         video.author,
-            ucid:           video.ucid,
-            length_seconds: video.length_seconds,
-            published:      video.published,
-            plid:           playlist.id,
-            live_now:       video.live_now,
-            index:          Random::Secure.rand(0_i64..Int64::MAX),
-          })
-
-          Invidious::Database::PlaylistVideos.insert(playlist_video)
-          Invidious::Database::Playlists.update_video_added(playlist.id, playlist_video.index)
+        begin
+          video = get_video(video_id)
+        rescue
+          next
         end
+        # Only an error was extracted (e.g. during a YouTube block): nothing to save
+        next if video.error_only?
+
+        playlist_video = PlaylistVideo.new({
+          title:          video.title,
+          id:             video.id,
+          author:         video.author,
+          ucid:           video.ucid,
+          length_seconds: video.length_seconds,
+          published:      video.published,
+          plid:           playlist.id,
+          live_now:       video.live_now,
+          index:          Random::Secure.rand(0_i64..Int64::MAX),
+        })
+
+        Invidious::Database::PlaylistVideos.insert(playlist_video)
+        Invidious::Database::Playlists.update_video_added(playlist.id, playlist_video.index)
       end
 
       return playlist
@@ -266,12 +259,8 @@ struct Invidious::User
       extension = filename_array.last
 
       if extension == "csv" || type == "text/csv"
-        playlist = parse_playlist_export_csv(user, playlist_name, body)
-        if playlist
-          return true
-        else
-          return false
-        end
+        parse_playlist_export_csv(user, playlist_name, body)
+        return true
       else
         return false
       end
@@ -333,7 +322,6 @@ struct Invidious::User
         if match = channel["url"].as_s.match(/\/channel\/(?<channel>UC[a-zA-Z0-9_-]{22})/)
           next match["channel"]
         elsif match = channel["url"].as_s.match(/\/user\/(?<user>.+)/)
-          # Resolve URL using the API
           resolved_url = YoutubeAPI.resolve_url("https://www.youtube.com/user/#{match["user"]}")
           ucid = resolved_url.dig?("endpoint", "browseEndpoint", "browseId")
           next ucid.as_s if ucid
@@ -386,7 +374,6 @@ struct Invidious::User
         end
       end
 
-      # Success!
       return true
     end
   end # module

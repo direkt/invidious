@@ -20,11 +20,9 @@ module Invidious::Routes::API::V1::Channels
 
     env.response.content_type = "application/json"
 
-    # Use the private macro defined above.
     channel = nil # Make the compiler happy
     get_channel()
 
-    # Retrieve "sort by" setting from URL parameters
     sort_by = env.params.query["sort_by"]?.try &.downcase || "newest"
 
     if channel.is_age_gated
@@ -145,11 +143,9 @@ module Invidious::Routes::API::V1::Channels
 
     env.response.content_type = "application/json"
 
-    # Use the private macro defined above.
     channel = nil # Make the compiler happy
     get_channel()
 
-    # Retrieve some URL parameters
     sort_by = env.params.query["sort_by"]?.try &.downcase || "newest"
     continuation = env.params.query["continuation"]?
 
@@ -192,11 +188,9 @@ module Invidious::Routes::API::V1::Channels
 
     env.response.content_type = "application/json"
 
-    # Use the private macro defined above.
     channel = nil # Make the compiler happy
     get_channel()
 
-    # Retrieve continuation from URL parameters
     sort_by = env.params.query["sort_by"]?.try &.downcase || "newest"
     continuation = env.params.query["continuation"]?
 
@@ -249,11 +243,9 @@ module Invidious::Routes::API::V1::Channels
 
     env.response.content_type = "application/json"
 
-    # Use the private macro defined above.
     channel = nil # Make the compiler happy
     get_channel()
 
-    # Retrieve continuation from URL parameters
     sort_by = env.params.query["sort_by"]?.try &.downcase || "newest"
     continuation = env.params.query["continuation"]?
 
@@ -300,7 +292,6 @@ module Invidious::Routes::API::V1::Channels
               env.params.query["sort_by"]?.try &.downcase ||
               "last"
 
-    # Use the macro defined above
     channel = nil # Make the compiler happy
     get_channel()
 
@@ -329,7 +320,6 @@ module Invidious::Routes::API::V1::Channels
     ucid = env.params.url["ucid"]
     continuation = env.params.query["continuation"]?
 
-    # Use the macro defined above
     channel = nil # Make the compiler happy
     get_channel()
 
@@ -358,7 +348,6 @@ module Invidious::Routes::API::V1::Channels
     ucid = env.params.url["ucid"]
     continuation = env.params.query["continuation"]?
 
-    # Use the macro defined above
     channel = nil # Make the compiler happy
     get_channel()
 
@@ -387,7 +376,6 @@ module Invidious::Routes::API::V1::Channels
     ucid = env.params.url["ucid"]
     continuation = env.params.query["continuation"]?
 
-    # Use the macro defined above
     channel = nil # Make the compiler happy
     get_channel()
 
@@ -416,7 +404,6 @@ module Invidious::Routes::API::V1::Channels
     ucid = env.params.url["ucid"]
     continuation = env.params.query["continuation"]?
 
-    # Use the macro defined above
     channel = nil # Make the compiler happy
     get_channel()
 
@@ -451,7 +438,6 @@ module Invidious::Routes::API::V1::Channels
     format ||= "json"
 
     continuation = env.params.query["continuation"]?
-    # sort_by = env.params.query["sort_by"]?.try &.downcase
 
     begin
       Invidious::Channels::Community.fetch_channel_community(ucid, continuation, locale, format, thin_mode)
@@ -521,7 +507,6 @@ module Invidious::Routes::API::V1::Channels
 
     env.response.content_type = "application/json"
 
-    # Use the macro defined above
     channel = nil # Make the compiler happy
     get_channel()
 

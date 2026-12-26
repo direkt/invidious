@@ -64,7 +64,6 @@ class Invidious::Jobs::StatisticsRefreshJob < Invidious::Jobs::BaseJob
       "lastChannelRefreshedAt" => Invidious::Database::Statistics.channel_last_update.try &.to_unix || 0_i64,
     }
 
-    # Reset playback requests tracker
     STATISTICS["playback"] = {} of String => Int64 | Float64
   end
 end

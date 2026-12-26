@@ -332,17 +332,14 @@ module Invidious::Routes::API::V1::Videos
 
     haltf env, 404 if storyboard.empty?
 
-    # Alias variable, to make the code below esaier to read
     sb = storyboard[0]
 
     # Some base URL segments that we'll use to craft the final URLs
     proxied_base = URI.parse(current_host_url(env))
     work_url = proxied_base.dup
-    work_url.path = sb.proxied_url.path
     work_url.query = sb.proxied_url.query
     template_path = sb.proxied_url.path
 
-    # Initialize cue timing variables
     # NOTE: videojs-vtt-thumbnails gets lost when the cue times don't overlap
     # (i.e: if cue[n] end time is 1:06:25.000, cue[n+1] start time should be 1:06:25.000)
     images_count = sb.images_count
@@ -370,7 +367,6 @@ module Invidious::Routes::API::V1::Videos
     # Build a VTT file for VideoJS-vtt plugin
     vtt_file = WebVTT.build do |vtt|
       image_indexes.each do |i|
-        # Replace the variable component part of the path
         work_url.path = template_path.sub("$M", i)
 
         sb.rows.times do |j|
@@ -475,12 +471,6 @@ module Invidious::Routes::API::V1::Videos
 
     format = env.params.query["format"]?
     format ||= "json"
-
-    action = env.params.query["action"]?
-    # 2026-09-14 TODO: Check if action is or can be used somewhere
-    # as is unused currently, but for some reason is it here.
-    # ameba:disable Lint/UselessAssign
-    action ||= "action_get_comments"
 
     continuation = env.params.query["continuation"]?
     sort_by = env.params.query["sort_by"]?.try &.downcase

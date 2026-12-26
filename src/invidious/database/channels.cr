@@ -1,8 +1,5 @@
 require "./base.cr"
 
-#
-# This module contains functions related to the "channels" table.
-#
 module Invidious::Database::Channels
   extend self
 
@@ -87,9 +84,6 @@ module Invidious::Database::Channels
   end
 end
 
-#
-# This module contains functions related to the "channel_videos" table.
-#
 module Invidious::Database::ChannelVideos
   extend self
 
@@ -125,7 +119,6 @@ module Invidious::Database::ChannelVideos
   #  Insert
   # -------------------
 
-  # This function returns the status of the query (i.e: success?)
   def insert(video : ChannelVideo, with_premiere_timestamp : Bool = false) : UpsertResult
     feed_change_conditions_conflict = [
       "channel_videos.title IS DISTINCT FROM $2",

@@ -1,7 +1,3 @@
-#
-# This file contains youtube API wrappers
-#
-
 module YoutubeAPI
   extend self
 
@@ -209,7 +205,6 @@ module YoutubeAPI
     # (this is passed as the `gl` parameter).
     property region : String?
 
-    # Initialization function
     def initialize(
       *,
       @client_type = ClientType::Web,
@@ -284,7 +279,6 @@ module YoutubeAPI
   # youtube API endpoints.
   #
   private def make_context(client_config : ClientConfig?, video_id = "dQw4w9WgXcQ") : Hash
-    # Use the default client config if nil is passed
     client_config ||= DEFAULT_CLIENT_CONFIG
 
     client_context = {
@@ -354,7 +348,6 @@ module YoutubeAPI
   #  - A playlist ID (parameters MUST be an empty string)
   #
   def browse(continuation : String, client_config : ClientConfig? = nil)
-    # JSON Request data, required by the API
     data = {
       "context"      => self.make_context(client_config),
       "continuation" => continuation,
@@ -370,7 +363,6 @@ module YoutubeAPI
     params : String,
     client_config : ClientConfig? = nil,
   )
-    # JSON Request data, required by the API
     data = {
       "browseId" => browse_id,
       "context"  => self.make_context(client_config),
@@ -422,7 +414,6 @@ module YoutubeAPI
   #    ```
   #
   def next(continuation : String, *, client_config : ClientConfig? = nil)
-    # JSON Request data, required by the API
     data = {
       "context"      => self.make_context(client_config),
       "continuation" => continuation,
@@ -433,7 +424,6 @@ module YoutubeAPI
 
   # :ditto:
   def next(data : Hash, *, client_config : ClientConfig? = nil)
-    # JSON Request data, required by the API
     data2 = data.merge({
       "context" => self.make_context(client_config),
     })
@@ -455,7 +445,6 @@ module YoutubeAPI
   # The requested data is a video ID (`v=` parameter).
   #
   def player(video_id : String)
-    # JSON Request data, required by Invidious Companion
     data = {
       "videoId" => video_id,
     }
@@ -525,7 +514,6 @@ module YoutubeAPI
     params : String,
     client_config : ClientConfig? = nil,
   )
-    # JSON Request data, required by the API
     data = {
       "query"   => search_query,
       "context" => self.make_context(client_config),
@@ -573,7 +561,6 @@ module YoutubeAPI
     data : Hash,
     client_config : ClientConfig?,
   ) : Hash(String, JSON::Any)
-    # Use the default client config if nil is passed
     client_config ||= DEFAULT_CLIENT_CONFIG
 
     # Query parameters
@@ -599,12 +586,10 @@ module YoutubeAPI
       headers["User-Agent"] = user_agent
     end
 
-    # Logging
     LOGGER.debug("YoutubeAPI: Using endpoint: \"#{endpoint}\"")
     LOGGER.trace("YoutubeAPI: ClientConfig: #{client_config}")
     LOGGER.trace("YoutubeAPI: POST data: #{data}")
 
-    # Send the POST request
     body = YT_POOL.client() do |client|
       client.post(url, headers: headers, body: data.to_json) do |response|
         if response.status_code != 200
@@ -616,15 +601,12 @@ module YoutubeAPI
       end
     end
 
-    # Convert result to Hash
     initial_data = JSON.parse(body).as_h
 
-    # Error handling
     if initial_data.has_key?("error")
       code = initial_data["error"]["code"]
       message = initial_data["error"]["message"].to_s.sub(/(\\n)+\^$/, "")
 
-      # Logging
       LOGGER.error("YoutubeAPI: Got error #{code} when requesting #{endpoint}")
       LOGGER.error("YoutubeAPI: #{message}")
       LOGGER.info("YoutubeAPI: POST data was: #{data}")
@@ -654,11 +636,8 @@ module YoutubeAPI
       "Authorization" => "Bearer #{CONFIG.invidious_companion_key}",
     }
 
-    # Logging
     LOGGER.debug("Invidious companion: Using endpoint: \"#{endpoint}\"")
     LOGGER.trace("Invidious companion: POST data: #{data}")
-
-    # Send the POST request
 
     begin
       response_body = Hash(String, JSON::Any).new

@@ -151,10 +151,7 @@ function setupSponsorBlock(forceRefresh) {
             player.off('seeking', sponsorBlockSeeking);
             player.on('seeking', sponsorBlockSeeking);
             renderSponsorBlockMarkers();
-        },
-        onNon200: function (xhr) {},
-        onError: function (xhr) {},
-        onTimeout: function (xhr) {}
+        }
     });
 }
 

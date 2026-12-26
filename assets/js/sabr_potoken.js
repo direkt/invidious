@@ -25,7 +25,6 @@ var BotguardService = (function() {
     // State published only by a setup attempt that completed and was not disposed.
     var botguardClient = null;
     var integrityTokenBasedMinter = null;
-    var bgChallenge = null;
     var initializationPromise = null;
     // Bumped by dispose(): a setup attempt started under an older generation must
     // not publish its client/minter (it shuts its own client down instead).
@@ -162,7 +161,6 @@ var BotguardService = (function() {
             }
             botguardClient = result.client;
             integrityTokenBasedMinter = result.minter;
-            bgChallenge = result.challenge;
             return botguardClient;
         }, function (error) {
             if (!error.disposed) console.error('[BotguardService]', 'Error initializing BotGuard:', error);
@@ -227,7 +225,6 @@ var BotguardService = (function() {
         if (botguardClient) shutdownClient(botguardClient);
         botguardClient = null;
         integrityTokenBasedMinter = null;
-        bgChallenge = null;
     }
 
     /**
@@ -251,6 +248,3 @@ var BotguardService = (function() {
         reinit: reinit
     };
 })();
-
-// Export for use in other modules
-window.BotguardService = BotguardService;

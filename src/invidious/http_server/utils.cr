@@ -22,7 +22,6 @@ module Invidious::HttpServer
     def proxy_video_url(raw_url : String, *, region : String? = nil, absolute : Bool = false)
       url = URI.parse(raw_url)
 
-      # Add some URL parameters
       params = url.query_params
       params["host"] = url.host.not_nil! # Should never be nil, in theory
       params["region"] = region if !region.nil?
@@ -40,7 +39,6 @@ module Invidious::HttpServer
 
       url_query = url.query || ""
 
-      # Append the parameters
       url.query = String.build do |str|
         if !url_query.empty?
           str << url_query

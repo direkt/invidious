@@ -144,7 +144,6 @@
     // Save a speed changed in the player in the PREFS cookie, like player.js's
     // updateCookie, so the next videos play at that speed.
     function saveSpeed(speed) {
-        if (!window.video_data || !video_data.params) return;
         var prefs = {};
         var cookieValue = getCookieValue('PREFS');
         if (cookieValue !== null) {

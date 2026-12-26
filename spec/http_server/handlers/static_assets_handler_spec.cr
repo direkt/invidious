@@ -169,7 +169,6 @@ Spectator.describe StaticAssetsHandler do
           response = handle HTTP::Request.new("GET", file_link, headers: HTTP::Headers{"Range" => "bytes=#{range_request_header_value}", "Accept-Encoding" => "gzip"}), handler: handler
           expect(response.headers["Content-Encoding"]).to eq("gzip")
 
-          # Decompress response
           response = HTTP::Client::Response.new(
             status: response.status,
             headers: response.headers,

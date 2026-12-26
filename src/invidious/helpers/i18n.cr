@@ -85,7 +85,6 @@ module I18n
     "YE", "ZA", "ZW",
   }
 
-  # Enum for the different types of number formats
   enum NumberFormatting
     None      # Print the number as-is
     Separator # Use a separator for thousands
@@ -121,7 +120,6 @@ module I18n
 
     case raw_data
     when .as_h?
-      # Init
       translation = ""
       match_length = 0
 
@@ -157,7 +155,6 @@ module I18n
     # Fallback on english if locale doesn't exist
     locale = "en-US" if !LOCALES.has_key?(locale)
 
-    # Retrieve suffix
     suffix = I18next::Plurals::RESOLVER.get_suffix(locale, count)
     plural_key = key + suffix
 

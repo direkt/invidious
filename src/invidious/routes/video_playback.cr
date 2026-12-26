@@ -40,7 +40,6 @@ module Invidious::Routes::VideoPlayback
     if CONFIG.invidious_companion.present? && query_params["n"]?
       n_value = query_params["n"]
 
-      # Check cache first
       if cached = @@n_transform_cache[n_value]?
         transformed, cached_at = cached
         if Time.utc - cached_at < N_TRANSFORM_CACHE_TTL
@@ -69,7 +68,6 @@ module Invidious::Routes::VideoPlayback
                 result = JSON.parse(resp.body_io)
                 if transformed = result["n"]?.try &.as_s
                   query_params["n"] = transformed
-                  # Evict oldest entries if cache is full
                   if @@n_transform_cache.size >= N_TRANSFORM_CACHE_MAX
                     oldest_key = @@n_transform_cache.each.min_by { |_, v| v[1] }.first
                     @@n_transform_cache.delete(oldest_key)
@@ -114,7 +112,6 @@ module Invidious::Routes::VideoPlayback
     is_live_segment = Helpers.livestream_segment_request?(url, query_params)
     client = make_client(URI.parse(host), region, force_resolve: true, force_youtube_headers: is_live_segment)
     response = HTTP::Client::Response.new(500)
-    error = ""
     5.times do
       begin
         response = client.head(url, headers)
@@ -157,11 +154,9 @@ module Invidious::Routes::VideoPlayback
         client.close
         client = make_client(URI.parse(host), region, force_resolve: true, force_youtube_headers: is_live_segment)
       rescue ex
-        error = ex.message
       end
     end
 
-    # Remove the Range header added previously.
     headers.delete("Range") if range_header.nil?
 
     playback_statistics = Invidious::Helpers.get_playback_statistic

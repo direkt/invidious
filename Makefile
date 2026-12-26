@@ -66,11 +66,6 @@ verify:
 	  --no-codegen --progress --stats --error-trace
 
 
-# -----------------------
-#  (Un)Install
-# -----------------------
-
-# TODO
 
 
 # -----------------------

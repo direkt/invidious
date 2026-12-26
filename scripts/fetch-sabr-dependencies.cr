@@ -2,7 +2,6 @@ require "http"
 require "yaml"
 require "json"
 require "digest/sha256"
-require "option_parser"
 require "colorize"
 require "file_utils"
 

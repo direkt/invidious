@@ -119,7 +119,6 @@
       if (elem.id !== CUE_POINT_ID) continue;
 
       var tuple = parseCuePoint(elem);
-      if (!tuple) continue;
 
       var currentTime = timecodeScale * tuple.unscaledTime;
       var currentOffset = segmentOffset + tuple.relativeOffset;

@@ -62,7 +62,6 @@ module Invidious::Routes::API::V1::Misc
       return Errors.error_json(404, "Playlist does not exist.")
     end
 
-    # includes into the playlist a maximum of 20 videos, before the offset
     if offset > 0
       lookback = offset < 50 ? offset : 50
       response = playlist.to_json(offset - lookback)
@@ -77,10 +76,8 @@ module Invidious::Routes::API::V1::Misc
       response = playlist.to_json(offset, video_id: video_id)
       json_response = JSON.parse(response)
 
-      if json_response["videos"].as_a.empty?
-        json_response = JSON.parse(response)
-      elsif json_response["videos"].as_a[0]["index"] != offset
-        offset = json_response["videos"].as_a[0]["index"].as_i
+      if (first_video = json_response["videos"].as_a.first?) && first_video["index"] != offset
+        offset = first_video["index"].as_i
         lookback = offset < 50 ? offset : 50
         response = playlist.to_json(offset - lookback)
         json_response = JSON.parse(response)

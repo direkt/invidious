@@ -100,17 +100,12 @@ module Invidious::Channels::About
         banners ||= initdata.dig?("header", "pageHeaderRenderer", "content", "pageHeaderViewModel", "banner", "imageBannerViewModel", "image", "sources")
         banner = banners.try &.[-1]?.try &.["url"].as_s?
 
-        # if banner.includes? "channels/c4/default_banner"
-        #  banner = nil
-        # end
-
         description_node = initdata["metadata"]["channelMetadataRenderer"]?.try &.["description"]?
         tags = initdata.dig?("microformat", "microformatDataRenderer", "tags").try &.as_a.map(&.as_s) || [] of String
       end
 
       is_family_friendly = initdata["microformat"]["microformatDataRenderer"]["familySafe"].as_bool
       if tabs_json = initdata["contents"]["twoColumnBrowseResultsRenderer"]["tabs"]?
-        # Get the name of the tabs available on this channel
         tab_names = tabs_json.as_a.compact_map do |entry|
           name = entry.dig?("tabRenderer", "title").try &.as_s.downcase
 
@@ -120,10 +115,8 @@ module Invidious::Channels::About
           (name == "live") ? "streams" : name
         end
 
-        # Get the currently active tab ("About")
         about_tab = extract_selected_tab(tabs_json)
 
-        # Try to find the about metadata section
         channel_about_meta = about_tab.dig?(
           "content",
           "sectionListRenderer", "contents", 0,

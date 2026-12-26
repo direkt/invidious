@@ -169,7 +169,6 @@
     return new ShakaError(ShakaError.Severity.RECOVERABLE, ShakaError.Category.NETWORK, code, ...args);
   }
 
-  // Ask the player to reload (escape hatch for retry loops), aborting this request chain.
   // Stop the stream's requests and ask the player to reload. The `reload` event is
   // emitted once per stream, even when the fetch was already aborted (e.g. by a
   // MEDIA_END part in the same chunk).
@@ -424,11 +423,7 @@
               shouldRetry = true;
               shouldRetryDueToNextRequestPolicy = true;
               currentState.sabrStreamState.nextRequestPolicy = nextRequestPolicy;
-              currentState.abrRequest.streamerContext.playbackCookie = nextRequestPolicy.playbackCookie;
               currentState.abrRequest.streamerContext.backoffTimeMs = nextRequestPolicy.backoffTimeMs;
-              break;
-            }
-            case UMPPartId.FORMAT_INITIALIZATION_METADATA: {
               break;
             }
             case UMPPartId.SABR_CONTEXT_UPDATE: {
@@ -453,21 +448,15 @@
               if (!sabrContextSendingPolicy) break;
               for (var i = 0; i < sabrContextSendingPolicy.startPolicy.length; i++) {
                 var startPolicy = sabrContextSendingPolicy.startPolicy[i];
-                if (!currentState.sabrStreamState.activeSabrContextTypes.has(startPolicy)) {
-                  currentState.sabrStreamState.activeSabrContextTypes.add(startPolicy);
-                }
+                currentState.sabrStreamState.activeSabrContextTypes.add(startPolicy);
               }
               for (var j = 0; j < sabrContextSendingPolicy.stopPolicy.length; j++) {
                 var stopPolicy = sabrContextSendingPolicy.stopPolicy[j];
-                if (currentState.sabrStreamState.activeSabrContextTypes.has(stopPolicy)) {
-                  currentState.sabrStreamState.activeSabrContextTypes.delete(stopPolicy);
-                }
+                currentState.sabrStreamState.activeSabrContextTypes.delete(stopPolicy);
               }
               for (var m = 0; m < sabrContextSendingPolicy.discardPolicy.length; m++) {
                 var discardPolicy = sabrContextSendingPolicy.discardPolicy[m];
-                if (currentState.sabrStreamState.sabrContexts.has(discardPolicy)) {
-                  currentState.sabrStreamState.sabrContexts.delete(discardPolicy);
-                }
+                currentState.sabrStreamState.sabrContexts.delete(discardPolicy);
               }
               break;
             }
@@ -475,9 +464,6 @@
               var reloadPlaybackContext = decodePart(data, ReloadPlaybackContext);
               if (!reloadPlaybackContext) break;
               requestPlayerReload(currentState);
-              break;
-            }
-            default: {
               break;
             }
           }
@@ -578,7 +564,6 @@
         if (currentState.abortController.signal.aborted) throw abortedRequestError(operationInputs, currentState);
         if (freshPoToken) {
           var freshPoTokenBytes = utils.base64ToU8(freshPoToken);
-          currentState.abrRequest.streamerContext.poToken = freshPoTokenBytes;
           // Later segment requests of this stream start with the replacement token.
           currentState.sabrStreamState.poToken = freshPoTokenBytes;
         }

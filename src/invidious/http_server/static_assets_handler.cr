@@ -23,20 +23,11 @@ module Invidious::HttpServer
     @@current_cache_size = 0
     @@cached_files = {} of Path => CachedFile
 
-    # Returns metadata for the requested file
-    #
-    # If the requested file is cached, a `CachedFile` is returned instead of a `File::Stat`.
-    # This represents the metadata info of a cached file and implements all the methods of `File::Stat` that
-    # is used by the `StaticAssetsHandler`.
-    #
-    # The `CachedFile` also stores the raw bytes of the cached file, and this method serves as the place where
-    # the cached file is retrieved if it exists. Though the data will only be read in `#serve_file`
     private def file_info(expanded_path : Path)
       file_path = @public_dir.join(expanded_path.to_kind(Path::Kind.native))
       {@@cached_files[file_path]? || File.info?(file_path), file_path}
     end
 
-    # Add "Cache-Control" header to the response
     private def add_cache_headers(response_headers : HTTP::Headers, last_modified : Time) : Nil
       super; response_headers["Cache-Control"] = "max-age=2629800"
     end
@@ -50,12 +41,10 @@ module Invidious::HttpServer
 
       range_header = context.request.headers["Range"]?
 
-      # If the file is cached we can just directly serve it
       if file_info.is_a? CachedFile
         return dispatch_serve(context, file_info.data, file_info, range_header)
       end
 
-      # Otherwise we'll need to read from disk and cache it
       retrieve_bytes_from = IO::Memory.new
       File.open(file_path) do |file|
         # We cannot cache partial data so we'll rewind and read from the start
@@ -71,7 +60,6 @@ module Invidious::HttpServer
       return flush_io_to_cache(retrieve_bytes_from, file_path, file_info)
     end
 
-    # Writes file data to the cache
     private def flush_io_to_cache(io, file_path, file_info)
       if (@@current_cache_size += file_info.size) <= CACHE_LIMIT
         @@cached_files[file_path] = CachedFile.new(io.to_slice, file_info.size, file_info.modification_time)

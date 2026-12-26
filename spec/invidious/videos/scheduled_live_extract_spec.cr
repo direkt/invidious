@@ -9,15 +9,11 @@ Spectator.describe "parse_video_info" do
   end
 
   it "parses scheduled livestreams data" do
-    # Enable mock
     _player = load_mock("video/scheduled_live_PBD-Podcast.player")
     _next = load_mock("video/scheduled_live_PBD-Podcast.next")
 
     raw_data = _player.merge!(_next)
     info = Invidious::Videos::Parser.parse_video_info("N-yVic7BbY0", raw_data)
-
-    # Some basic verifications
-    expect(typeof(info)).to eq(Hash(String, JSON::Any))
 
     expect(info["videoType"].as_s).to eq("Scheduled")
 
@@ -31,7 +27,6 @@ Spectator.describe "parse_video_info" do
 
     # Extra video infos
 
-    expect(info["allowedRegions"].as_a).to_not be_empty
     expect(info["allowedRegions"].as_a.size).to eq(249)
 
     expect(info["allowedRegions"].as_a).to contain(
@@ -39,7 +34,6 @@ Spectator.describe "parse_video_info" do
       "LT", "MP", "NO", "PR", "RO", "SE", "SK", "SS", "SX", "SZ", "ZW"
     )
 
-    expect(info["keywords"].as_a).to_not be_empty
     expect(info["keywords"].as_a.size).to eq(25)
 
     expect(info["keywords"].as_a).to contain_exactly(
@@ -91,11 +85,6 @@ Spectator.describe "parse_video_info" do
 
     expect(info["description"].as_s).to start_with(description_start_text)
     expect(info["shortDescription"].as_s).to start_with(description_start_text)
-
-    # TODO: Update mocks right before the start of PDB podcast, either on friday or saturday (time unknown)
-    # expect(info["descriptionHtml"].as_s).to start_with(
-    #  "PBD Podcast Episode 241. The home team is ready and at it again with the latest news, interesting topics and trending conversations on topics that matter. Try our sponsor Aura for 14 days free - <a href=\"https://aura.com/pbd\">aura.com/pbd</a>"
-    # )
 
     # Video metadata
 

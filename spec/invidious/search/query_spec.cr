@@ -207,10 +207,8 @@ Spectator.describe Invidious::Search::Query do
 
       params = query.to_http_params
 
-      expect(params).to have_key("duration")
       expect(params["duration"]?).to eq("short")
 
-      expect(params).to have_key("q")
       expect(params["q"]?).to eq("The Simpsons hiding in bush")
 
       # Check if there aren't other parameters
@@ -227,10 +225,8 @@ Spectator.describe Invidious::Search::Query do
 
       params = query.to_http_params
 
-      expect(params).to have_key("channel")
       expect(params["channel"]?).to eq("UC2DjFE7Xf11URZqWBigcVOQ")
 
-      expect(params).to have_key("q")
       expect(params["q"]?).to eq("multimeter")
 
       # Check if there aren't other parameters

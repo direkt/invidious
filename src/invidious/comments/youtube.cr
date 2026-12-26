@@ -18,8 +18,6 @@ module Invidious::Comments
 
   def fetch_community_post_comments(ucid, post_id, sort_by = "top")
     case sort_by
-    when "top"
-      sort_by_val = 0_i64
     when "new", "newest"
       sort_by_val = 1_i64
     else # top
@@ -339,8 +337,6 @@ module Invidious::Comments
 
   def produce_continuation(video_id, cursor = "", sort_by = "top")
     case sort_by
-    when "top"
-      sort_by_val = 0_i64
     when "new", "newest"
       sort_by_val = 1_i64
     else # top

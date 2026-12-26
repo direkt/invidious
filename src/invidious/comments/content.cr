@@ -17,7 +17,6 @@ def text_to_parsed_content(text : String) : JSON::Any
       last_node = current_nodes[-1].as_h
       splitted_last_node = last_node["text"].as_s.split(url_match[0])
       last_node["text"] = JSON.parse(splitted_last_node[0].to_json)
-      current_nodes[-1] = JSON.parse(last_node.to_json)
       # Create new node with match and navigation infos
       current_node = {"text" => url_match[0], "navigationEndpoint" => {"urlEndpoint" => {"url" => url_match[0]}}}
       current_nodes << (JSON.parse(current_node.to_json))
@@ -30,9 +29,7 @@ def text_to_parsed_content(text : String) : JSON::Any
     # Add \n at end of last node for preserve carriage return
     last_node = current_nodes[-1].as_h
     last_node["text"] = JSON.parse("#{last_node["text"]}\n".to_json)
-    current_nodes[-1] = JSON.parse(last_node.to_json)
 
-    # Finally add final nodes to nodes returned
     current_nodes.each do |node|
       nodes << (node)
     end
@@ -61,7 +58,6 @@ def content_to_comment_html(content, video_id : String? = "")
     text = "<s>#{text}</s>" if run["strikethrough"]?
     text = "<i>#{text}</i>" if run["italics"]?
 
-    # check for custom emojis
     if run["emoji"]?
       if run["emoji"]["isCustomEmoji"]?.try &.as_bool
         if emoji_image = run.dig?("emoji", "image")

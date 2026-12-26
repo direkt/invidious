@@ -93,6 +93,5 @@ def extract_category(category : Category, &)
 end
 
 def extract_selected_tab(tabs)
-  # Extract the selected tab from the array of tabs Youtube returns
   return tabs.as_a.select(&.["tabRenderer"]?.try &.["selected"]?.try &.as_bool)[0]["tabRenderer"]
 end

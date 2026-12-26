@@ -98,34 +98,6 @@ module I18next::Plurals
     "sr" => PluralForms::Special_Hungarian_Serbian,
   }
 
-  # These are the v1 and v2 compatible suffixes.
-  # The array indices matches the PluralForms enum above.
-  private NUMBERS = [
-    [1, 2],                # 1
-    [1, 2],                # 2
-    [1],                   # 3
-    [1, 2, 5],             # 4
-    [0, 1, 2, 3, 11, 100], # 5
-    [1, 2, 5],             # 6
-    [1, 2, 5],             # 7
-    [1, 2, 3, 8],          # 8
-    [1, 2],                # 9 (not used)
-    [1, 2, 3, 7, 11],      # 10
-    [1, 2, 3, 20],         # 11
-    [1, 2],                # 12
-    [0, 1],                # 13
-    [1, 2, 3, 4],          # 14
-    [1, 2, 10],            # 15
-    [1, 2, 0],             # 16
-    [1, 2],                # 17
-    [0, 1, 2],             # 18
-    [1, 2, 11, 20],        # 19
-    [1, 2, 20],            # 20
-    [5, 1, 2, 3],          # 21
-    [1, 2, 20, 21],        # 22
-    [2, 1],                # 23 (Odia)
-  ]
-
   # -----------------------------------
   #  I18next plural resolver class
   # -----------------------------------
@@ -155,12 +127,10 @@ module I18next::Plurals
     end
 
     def init_rules
-      # Look into sets
       PLURAL_SETS.each do |form, langs|
         langs.each { |lang| self.forms[lang] = form }
       end
 
-      # Add plurals from the "singles" set
       self.forms.merge!(PLURAL_SINGLES)
     end
 
@@ -200,13 +170,11 @@ module I18next::Plurals
     end
 
     private def get_suffix_retrocompat(locale : String, count : Int) : String
-      # Get plural form
       plural_form = get_plural_form(locale)
 
       # Languages with no plural have the "_0" suffix
       return "_0" if plural_form.none?
 
-      # Get the index and suffix for this number
       idx = SuffixIndex.get_index(plural_form, count)
 
       # Simple plurals are handled differently in all versions (but v4)
@@ -217,17 +185,7 @@ module I18next::Plurals
       # More complex plurals
       # TODO: support v1 and v2
       # TODO: support `options.prepend` (v2 and v3)
-      # this.options.prepend && suffix.toString() ? this.options.prepend + suffix.toString() : suffix.toString()
-      #
-      # case @version
-      # when 1
-      #   suffix = SUFFIXES_V1_V2[plural_form.to_i][idx]
-      #   return (suffix == 1) ? "" : return "_plural_#{suffix}"
-      # when 2
-      #   return "_#{suffix}"
-      # else # v3
       return "_#{idx}"
-      # end
     end
   end
 

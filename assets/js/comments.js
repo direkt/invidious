@@ -97,10 +97,6 @@ function get_youtube_comments() {
             commentInnerHtml = commentInnerHtml.supplant({
                 contentHtml: response.contentHtml,
                 commentsText: video_data.comments_text.supplant({
-                    // toLocaleString correctly splits number with local thousands separator. e.g.:
-                    // '1,234,567.89' for user with English locale
-                    // '1 234 567,89' for user with Russian locale
-                    // '1.234.567,89' for user with Portuguese locale
                     commentCount: response.commentCount.toLocaleString()
                 })
             });

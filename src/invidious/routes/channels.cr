@@ -293,8 +293,6 @@ module Invidious::Routes::Channels
     thin_mode = env.params.query["thin_mode"]?
     thin_mode = (thin_mode == "true") || preferences.thin_mode
 
-    continuation = env.params.query["continuation"]?
-
     if !channel.tabs.includes? "community" && "posts"
       return env.redirect "/channel/#{channel.ucid}"
     end
@@ -455,8 +453,6 @@ module Invidious::Routes::Channels
   end
 
   def self.live(env)
-    locale = env.get("preferences").as(Preferences).locale
-
     # Appears to be a bug in routing, having several routes configured
     # as `/a/:a`, `/b/:a`, `/c/:a` results in 404
     value = env.request.resource.split("/")[2]

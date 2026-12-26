@@ -462,9 +462,6 @@ function apply_dash_quality_preference(player, preference) {
         }
     }
 
-    if (!targetEntry) {
-        return;
-    }
 
     set_enabled_dash_quality(levels, targetEntry.index);
     update_http_source_selector_menu(player);
@@ -1040,7 +1037,6 @@ function updateCookie(newVolume, newSpeed) {
         cookieData = encodeURIComponent(JSON.stringify({ 'volume': volumeValue, 'speed': speedValue }));
     }
 
-    // Set expiration in 2 year
     var date = new Date();
     date.setFullYear(date.getFullYear() + 2);
 
@@ -1245,7 +1241,6 @@ function update_continue_watching(seconds) {
 
     var entries = helpers.storage.get('continue_watching') || [];
     if (!Array.isArray(entries)) entries = [];
-    // Drop any existing entry for this id
     entries = entries.filter(function (e) { return e && e.id !== video_data.id; });
     if (seconds >= video_data.length_seconds - 20) {
         helpers.storage.set('continue_watching', entries);
@@ -1260,7 +1255,6 @@ function update_continue_watching(seconds) {
         position: seconds,
         ts: Math.floor(Date.now() / 1000)
     });
-    // Cap the list
     if (entries.length > 24) entries.length = 24;
     helpers.storage.set('continue_watching', entries);
 }
@@ -1546,7 +1540,6 @@ addEventListener('keydown', function (e) {
             action = next_video;
             break;
         case 'P':
-        case 'MediaTrackPrevious':
             // TODO: Add support to play back previous video.
             break;
 

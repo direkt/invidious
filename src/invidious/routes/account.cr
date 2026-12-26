@@ -7,7 +7,6 @@ module Invidious::Routes::Account
   #  Password update
   # -------------------
 
-  # Show the password change interface (GET request)
   def get_change_password(env)
     locale = env.get("preferences").as(Preferences).locale
 
@@ -26,7 +25,6 @@ module Invidious::Routes::Account
     templated "user/change_password"
   end
 
-  # Handle the password change (POST request)
   def post_change_password(env)
     locale = env.get("preferences").as(Preferences).locale
 
@@ -82,7 +80,6 @@ module Invidious::Routes::Account
   #  Account deletion
   # -------------------
 
-  # Show the account deletion confirmation prompt (GET request)
   def get_delete(env)
     locale = env.get("preferences").as(Preferences).locale
 
@@ -101,7 +98,6 @@ module Invidious::Routes::Account
     templated "user/delete_account"
   end
 
-  # Handle the account deletion (POST request)
   def post_delete(env)
     locale = env.get("preferences").as(Preferences).locale
 
@@ -141,7 +137,6 @@ module Invidious::Routes::Account
   #  Clear history
   # -------------------
 
-  # Show the watch history deletion confirmation prompt (GET request)
   def get_clear_history(env)
     locale = env.get("preferences").as(Preferences).locale
 
@@ -160,7 +155,6 @@ module Invidious::Routes::Account
     templated "user/clear_watch_history"
   end
 
-  # Handle the watch history clearing (POST request)
   def post_clear_history(env)
     locale = env.get("preferences").as(Preferences).locale
 

@@ -71,9 +71,7 @@
                         <% end %>
                     </select>
                 </div>
-            <% end %>
 
-            <% if !CONFIG.disabled?("dash") %>
                 <div class="pure-control-group sabr-preference" style="<%= preferences.quality == "sabr" ? "" : "display:none;" %>">
                     <label for="quality_sabr_resolution"><%= I18n.translate(locale, "preferences_quality_sabr_resolution_label") %></label>
                     <select name="quality_sabr_resolution" id="quality_sabr_resolution">

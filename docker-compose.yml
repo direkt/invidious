@@ -5,7 +5,6 @@ services:
     # image: quay.io/invidious/invidious:latest
     # image: quay.io/invidious/invidious:latest-arm64 # ARM64/AArch64 devices
     restart: unless-stopped
-    # Remove "127.0.0.1:" if used from an external IP
     ports:
       - "3800:3000"
     environment:
@@ -39,9 +38,6 @@ services:
         embedder_batch_size: 32
         embedder_job_interval: 30
         embedder_job_batch_limit: 256
-        # external_port:
-        # domain:
-        # https_only: false
         # statistics_enabled: false
         # Use the key generated in the 2nd step
         hmac_key: ${INVIDIOUS_HMAC_KEY:?Set INVIDIOUS_HMAC_KEY in .env}

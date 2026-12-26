@@ -12,7 +12,6 @@ module Invidious::Videos
       def initialize(@name, @language_code, @base_url, @auto_generated)
       end
 
-      # Parse the JSON structure from Youtube
       def self.from_yt_json(container : JSON::Any) : Array(Captions::Metadata)
         caption_tracks = container
           .dig?("playerCaptionsTracklistRenderer", "captionTracks")

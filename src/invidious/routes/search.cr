@@ -2,7 +2,6 @@
 
 module Invidious::Routes::Search
   def self.opensearch(env)
-    locale = env.get("preferences").as(Preferences).locale
     env.response.content_type = "application/opensearchdescription+xml"
 
     XML.build(indent: "  ", encoding: "UTF-8") do |xml|
@@ -18,8 +17,6 @@ module Invidious::Routes::Search
   end
 
   def self.results(env)
-    locale = env.get("preferences").as(Preferences).locale
-
     query = env.params.query["search_query"]?
     query ||= env.params.query["q"]?
 
@@ -40,7 +37,6 @@ module Invidious::Routes::Search
     preferences = env.get("preferences").as(Preferences)
     locale = preferences.locale
 
-    uri_params = URI::Params.new
     if env.request.method == "GET"
       uri_params = env.params.query
     else

@@ -1,6 +1,5 @@
 require "http"
 require "yaml"
-require "digest/sha1"
 require "option_parser"
 require "colorize"
 
@@ -30,7 +29,6 @@ def update_versions_yaml(required_dependencies, minified, dep_name)
   File.open("assets/videojs/#{dep_name}/versions.yml", "w") do |io|
     YAML.build(io) do |builder|
       builder.mapping do
-        # Versions
         builder.scalar "version"
         builder.scalar "#{required_dependencies[dep_name]["version"]}"
 
@@ -47,14 +45,11 @@ end
 # different or the requested dependency just isn't present, then it needs to be
 # installed.
 
-# Since we can't know when videojs-youtube-annotations is updated, we'll just always fetch
-# a new copy each time.
 dependencies_to_install = [] of String
 
 required_dependencies.keys.each do |dep|
   dep = dep.to_s
   path = "assets/videojs/#{dep}"
-  # Check for missing dependencies
   if !Dir.exists?(path)
     Dir.mkdir(path)
     dependencies_to_install << dep
@@ -70,8 +65,6 @@ required_dependencies.keys.each do |dep|
   end
 end
 
-# Now we begin the fun part of installing the dependencies.
-# But first we'll setup a temp directory to store the plugins
 tmp_dir_path = "#{Dir.tempdir}/invidious-videojs-dep-install"
 Dir.mkdir(tmp_dir_path) if !Dir.exists? tmp_dir_path
 
@@ -113,7 +106,6 @@ dependencies_to_install.each do |dep|
       js_path = ""
     end
 
-    # Would use File.rename but for some reason it just doesn't work here.
     if minified && File.exists?("#{download_path}/package/dist/#{js_path}#{dep}.min.js")
       `mv #{download_path}/package/dist/#{js_path}#{dep}.min.js #{dest_path}/#{dep}.js`
     else
@@ -136,7 +128,6 @@ dependencies_to_install.each do |dep|
       end
     end
 
-    # Update/create versions file for the dependency
     update_versions_yaml(required_dependencies, minified, dep_name)
 
     channel.send(dep_name)
@@ -160,5 +151,4 @@ else
   end
 end
 
-# Cleanup
 `rm -rf #{tmp_dir_path}`

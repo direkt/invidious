@@ -339,25 +339,15 @@ Spectator.describe Invidious::Search::Filters do
 
       params = filters.to_iv_params
 
-      # Check the `date` param
-      expect(params).to have_key("date")
       expect(params.fetch_all("date")).to contain_exactly("today")
 
-      # Check the `type` param
       expect(params).to_not have_key("type")
-      expect(params["type"]?).to be_nil
 
-      # Check the `duration` param
-      expect(params).to have_key("duration")
       expect(params.fetch_all("duration")).to contain_exactly("medium")
 
-      # Check the `features` param
-      expect(params).to have_key("features")
       expect(params.fetch_all("features")).to contain_exactly("location,purchased")
 
-      # Check the `sort` param
       expect(params).to_not have_key("sort")
-      expect(params["sort"]?).to be_nil
 
       # Check if there aren't other parameters
       params.delete("date")

@@ -29,7 +29,6 @@ module Invidious::Videos
       @proxied_url.query = @url.query
     end
 
-    # Parse the JSON structure from Youtube
     def self.from_yt_json(container : JSON::Any, length_seconds : Int32) : Array(Storyboard)
       return [] of Storyboard if container.as_h?.nil?
 

@@ -63,7 +63,6 @@ module Invidious::Videos
     save_player_pos = query["save_player_pos"]?.try { |q| (q == "true" || q == "1").to_unsafe }
 
     if preferences
-      # region ||= preferences.region
       annotations ||= preferences.annotations.to_unsafe
       preload ||= preferences.preload.to_unsafe
       autoplay ||= preferences.autoplay.to_unsafe

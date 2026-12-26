@@ -134,7 +134,6 @@
 .shaka-time-separator,
 .shaka-duration {
     color: #fff;
-    font-family: inherit;
 }
 
 /* Overflow menu - match video.js menu style */

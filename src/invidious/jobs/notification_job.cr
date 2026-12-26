@@ -46,12 +46,10 @@ class Invidious::Jobs::NotificationJob < Invidious::Jobs::BaseJob
 
     # fiber to locally cache all incoming notifications (from pubsub webhooks and refresh channels job)
     spawn do
-      begin
-        loop do
-          notification = notification_channel.receive
-          notify_mutex.synchronize do
-            to_notify[notification.channel_id] << notification
-          end
+      loop do
+        notification = notification_channel.receive
+        notify_mutex.synchronize do
+          to_notify[notification.channel_id] << notification
         end
       end
     end
@@ -67,10 +65,6 @@ class Invidious::Jobs::NotificationJob < Invidious::Jobs::BaseJob
           end
 
           cloned.each do |channel_id, notifications|
-            if notifications.empty?
-              next
-            end
-
             LOGGER.info("NotificationJob: updating channel #{channel_id} with #{notifications.size} notifications")
             if CONFIG.enable_user_notifications
               video_ids = notifications.map(&.video_id)

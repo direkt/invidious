@@ -72,7 +72,6 @@ module Invidious::Routes::Subscriptions
     locale = env.get("preferences").as(Preferences).locale
 
     user = env.get? "user"
-    sid = env.get? "sid"
     referer = get_referer(env)
 
     if !user
@@ -80,7 +79,6 @@ module Invidious::Routes::Subscriptions
     end
 
     user = user.as(User)
-    sid = sid.as(String)
 
     action_takeout = env.params.query["action_takeout"]?.try &.to_i?
     action_takeout ||= 0
@@ -121,7 +119,6 @@ module Invidious::Routes::Subscriptions
     locale = env.get("preferences").as(Preferences).locale
 
     user = env.get? "user"
-    sid = env.get? "sid"
     referer = get_referer(env)
 
     return env.redirect referer if !user

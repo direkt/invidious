@@ -18,9 +18,6 @@ module Invidious::Routes::Login
     password = nil
     captcha = nil
 
-    account_type = env.params.query["type"]?
-    account_type ||= "invidious"
-
     templated "user/login"
   end
 
@@ -78,21 +75,14 @@ module Invidious::Routes::Login
           return Errors.error_template(400, "Registration has been disabled by administrator.")
         end
 
-        if password.empty?
-          return Errors.error_template(401, "Password cannot be empty")
-        end
-
         # See https://security.stackexchange.com/a/39851
         if password.bytesize > 55
           return Errors.error_template(400, "Password cannot be longer than 55 characters")
         end
 
-        password = password.byte_slice(0, 55)
-
         if CONFIG.captcha_enabled
           answer = env.params.body["answer"]?
 
-          account_type = "invidious"
           captcha = Invidious::User::Captcha.generate_image(HMAC_KEY)
 
           tokens = env.params.body.select { |k, _| k.match(/^token\[\d+\]$/) }.map { |_, v| v }

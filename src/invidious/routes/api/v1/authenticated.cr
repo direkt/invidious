@@ -1,16 +1,4 @@
 module Invidious::Routes::API::V1::Authenticated
-  # The notification APIs cannot be extracted yet!
-  # They require the *local* notifications constant defined in invidious.cr
-  #
-  # def self.notifications(env)
-  #   env.response.content_type = "text/event-stream"
-
-  #   topics = env.params.body["topics"]?.try &.split(",").uniq.first(1000)
-  #   topics ||= [] of String
-
-  #   Invidious::Helpers.create_notification_stream(env, topics, connection_channel)
-  # end
-
   def self.get_preferences(env)
     env.response.content_type = "application/json"
     user = env.get("user").as(User)
@@ -65,7 +53,6 @@ module Invidious::Routes::API::V1::Authenticated
 
     max_results = env.params.query["max_results"]?.try &.to_i?.try &.clamp(0, MAX_ITEMS_PER_PAGE)
     max_results ||= user.preferences.max_results
-    max_results ||= CONFIG.default_user_preferences.max_results
 
     start_index = (page - 1) * max_results
     if user.watched[start_index]?
@@ -134,7 +121,6 @@ module Invidious::Routes::API::V1::Authenticated
 
     max_results = env.params.query["max_results"]?.try &.to_i?
     max_results ||= user.preferences.max_results
-    max_results ||= CONFIG.default_user_preferences.max_results
 
     page = env.params.query["page"]?.try &.to_i?
     page ||= 1
@@ -170,7 +156,6 @@ module Invidious::Routes::API::V1::Authenticated
 
     max_results = env.params.query["max_results"]?.try &.to_i?
     max_results ||= user.preferences.max_results
-    max_results ||= CONFIG.default_user_preferences.max_results
 
     page = env.params.query["page"]?.try &.to_i?
     page ||= 1
@@ -422,11 +407,6 @@ module Invidious::Routes::API::V1::Authenticated
 
     env.response.status_code = 204
   end
-
-  # Invidious::Routing.patch "/api/v1/auth/playlists/:plid/videos/:index"
-  # def modify_playlist_at(env)
-  # TODO
-  # end
 
   def self.get_tokens(env)
     env.response.content_type = "application/json"

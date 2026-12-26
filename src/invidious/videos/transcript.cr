@@ -16,7 +16,6 @@ module Invidious::Videos
     # Example: "English (auto-generated)"
     property label : String
 
-    # Initializes a new Transcript struct with the contents and associated metadata describing it
     def initialize(@lines : Array(TranscriptLine), @language_code : String, @auto_generated : Bool, @label : String)
     end
 

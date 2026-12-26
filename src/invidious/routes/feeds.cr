@@ -9,7 +9,6 @@ module Invidious::Routes::Feeds
     locale = env.get("preferences").as(Preferences).locale
 
     user = env.get? "user"
-    referer = get_referer(env)
 
     return env.redirect "/" if user.nil?
 
@@ -81,7 +80,6 @@ module Invidious::Routes::Feeds
 
     max_results = env.params.query["max_results"]?.try &.to_i?.try &.clamp(0, MAX_ITEMS_PER_PAGE)
     max_results ||= user.preferences.max_results
-    max_results ||= CONFIG.default_user_preferences.max_results
 
     page = env.params.query["page"]?.try &.to_i?
     page ||= 1
@@ -143,7 +141,6 @@ module Invidious::Routes::Feeds
     locale = preferences.locale
 
     user = env.get? "user"
-    sid = env.get? "sid"
     referer = get_referer(env)
 
     if !user
@@ -151,20 +148,14 @@ module Invidious::Routes::Feeds
     end
 
     user = user.as(User)
-    sid = sid.as(String)
     token = user.token
 
     if user.preferences.unseen_only
       env.set "show_watched", true
     end
 
-    # Refresh account
-    headers = HTTP::Headers.new
-    headers["Cookie"] = env.request.headers["Cookie"]
-
     max_results = env.params.query["max_results"]?.try &.to_i?.try &.clamp(0, MAX_ITEMS_PER_PAGE)
     max_results ||= user.preferences.max_results
-    max_results ||= CONFIG.default_user_preferences.max_results
 
     page = env.params.query["page"]?.try &.to_i?
     page ||= 1
@@ -240,7 +231,6 @@ module Invidious::Routes::Feeds
 
     max_results = env.params.query["max_results"]?.try &.to_i?.try &.clamp(0, MAX_ITEMS_PER_PAGE)
     max_results ||= user.preferences.max_results
-    max_results ||= CONFIG.default_user_preferences.max_results
 
     videos = Invidious::User::Users.get_trending_subscription_feed(user, max_results)
     templated "feeds/trending_subs"
@@ -263,7 +253,6 @@ module Invidious::Routes::Feeds
 
     max_results = env.params.query["max_results"]?.try &.to_i?.try &.clamp(0, MAX_ITEMS_PER_PAGE)
     max_results ||= user.preferences.max_results
-    max_results ||= CONFIG.default_user_preferences.max_results
 
     if user.watched[(page - 1) * max_results]?
       watched = user.watched.reverse[(page - 1) * max_results, max_results]
@@ -280,7 +269,6 @@ module Invidious::Routes::Feeds
   # RSS feeds
 
   def self.rss_channel(env)
-    env.response.headers["Content-Type"] = "application/atom+xml"
     env.response.content_type = "application/atom+xml"
 
     if env.params.url["ucid"].matches?(/^[\w-]+$/)
@@ -363,7 +351,6 @@ module Invidious::Routes::Feeds
   def self.rss_private(env)
     locale = env.get("preferences").as(Preferences).locale
 
-    env.response.headers["Content-Type"] = "application/atom+xml"
     env.response.content_type = "application/atom+xml"
 
     token = env.params.query["token"]?
@@ -379,7 +366,6 @@ module Invidious::Routes::Feeds
 
     max_results = env.params.query["max_results"]?.try &.to_i?.try &.clamp(0, MAX_ITEMS_PER_PAGE)
     max_results ||= user.preferences.max_results
-    max_results ||= CONFIG.default_user_preferences.max_results
 
     page = env.params.query["page"]?.try &.to_i?
     page ||= 1
@@ -407,13 +393,11 @@ module Invidious::Routes::Feeds
   def self.rss_playlist(env)
     locale = env.get("preferences").as(Preferences).locale
 
-    env.response.headers["Content-Type"] = "application/atom+xml"
     env.response.content_type = "application/atom+xml"
 
     plid = env.params.url["plid"]
 
     params = HTTP::Params.parse(env.params.query["params"]? || "")
-    path = env.request.path
 
     if plid.starts_with? "IV"
       if playlist = Invidious::Database::Playlists.select(id: plid)
@@ -537,8 +521,6 @@ module Invidious::Routes::Feeds
   end
 
   def self.push_notifications_post(env)
-    locale = env.get("preferences").as(Preferences).locale
-
     token = env.params.url["token"]
     body = env.request.body.not_nil!.gets_to_end
     signature = env.request.headers["X-Hub-Signature"].lchop("sha1=")

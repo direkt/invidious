@@ -52,9 +52,6 @@ require "./invidious/routes/**"
 require "./invidious/jobs/base_job"
 require "./invidious/jobs/*"
 
-# Show a nice message in case the current Crystal compiler version is unsupoported```
-# encouraging the user compiling Invidious to update it```
-# version.
 {% begin %}
   # `-Dskip_version_check` compile-time flag, for development purposes
   # or weird installations that lack the `shard.yml` file when compiling
@@ -73,11 +70,9 @@ require "./invidious/jobs/*"
   {% end %}
 {% end %}
 
-# Declare the base namespace for invidious
 module Invidious
 end
 
-# Simple alias to make code easier to read
 alias IV = Invidious
 
 CONFIG   = Config.load
@@ -179,7 +174,6 @@ end
 OUTPUT = CONFIG.output.upcase == "STDOUT" ? STDOUT : File.open(CONFIG.output, mode: "a")
 LOGGER = Invidious::LogHandler.new(OUTPUT, CONFIG.log_level, CONFIG.colorize_logs)
 
-# Check table integrity
 Invidious::Database.check_integrity(CONFIG)
 
 {% if !flag?(:skip_videojs_download) %}
@@ -316,7 +310,6 @@ Kemal.run do |config|
 
   if socket_binding = CONFIG.socket_binding
     File.delete?(socket_binding.path)
-    # Create a socket and set its desired permissions
     server = UNIXServer.new(socket_binding.path)
     perms = socket_binding.permissions.to_i(base: 8)
     File.chmod(socket_binding.path, perms)

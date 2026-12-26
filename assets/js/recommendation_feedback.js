@@ -54,8 +54,7 @@
                     showToast(form.dataset.message, {
                         url: undoUrl.href,
                         payload: payload,
-                        cards: hiddenCards,
-                        keepCard: keepCard
+                        cards: hiddenCards
                     });
                 },
                 onNon200: function () {

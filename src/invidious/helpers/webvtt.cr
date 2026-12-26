@@ -2,7 +2,6 @@
 #
 # Probably not compliant to WebVTT's specs but it is enough for Invidious.
 module WebVTT
-  # A WebVTT builder generates WebVTT files
   private class Builder
     # See https://developer.mozilla.org/en-US/docs/Web/API/WebVTT_API#cue_payload
     private ESCAPE_SUBSTITUTIONS = {

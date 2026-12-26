@@ -116,7 +116,6 @@ module Invidious::Routes::Proxy
 
     query_params = env.params.query
 
-    # Get target host from __host parameter
     target_host = query_params["__host"]?
 
     if target_host.nil? || target_host.empty?
@@ -130,7 +129,6 @@ module Invidious::Routes::Proxy
       return "Proxying to this host is not allowed."
     end
 
-    # Get target path from __path parameter, or fall back to the request path
     target_path = query_params["__path"]? || env.request.path.sub("/proxy", "")
     if target_path.empty?
       target_path = "/"
@@ -141,7 +139,6 @@ module Invidious::Routes::Proxy
       return "Invalid __path."
     end
 
-    # Build request headers
     request_headers = HTTP::Headers.new
 
     # Copy the allowed custom headers from the __headers parameter
@@ -165,12 +162,10 @@ module Invidious::Routes::Proxy
       end
     end
 
-    # Copy range header from original request
     if range = env.request.headers["Range"]?
       request_headers["Range"] = range if VALID_HEADER_VALUE.matches?(range)
     end
 
-    # Copy content-type header for POST requests
     if content_type = env.request.headers["Content-Type"]?
       if !request_headers["Content-Type"]? && VALID_HEADER_VALUE.matches?(content_type)
         request_headers["Content-Type"] = content_type
@@ -209,7 +204,6 @@ module Invidious::Routes::Proxy
       end
     end
 
-    # Build the target URL
     target_url = URI.new(
       scheme: "https",
       host: target_host,
@@ -218,7 +212,6 @@ module Invidious::Routes::Proxy
       query: build_query_without_proxy_params(query_params)
     )
 
-    # CRITICAL: Set Content-Type for POST requests to videoplayback (SABR protocol)
     # YouTube requires application/x-protobuf for SABR videoplayback requests
     if env.request.method == "POST" && target_url.path.includes?("videoplayback")
       request_headers["Content-Type"] = "application/x-protobuf"

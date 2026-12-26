@@ -502,7 +502,6 @@ module Invidious::Recommendations
       digest = sha256("#{email}\u0000#{id}\u0000#{bucket}")
       slice = digest[0, 4].to_i64(base: 16)
       candidate.score_breakdown.jitter = (slice % range).to_i32
-      candidates[id] = candidate
     end
   end
 
@@ -663,15 +662,12 @@ module Invidious::Recommendations
       next if seen[q[:query]]
       merged << q
       seen[q[:query]] = true
-      break if merged.size >= DISCOVERY_QUERY_LIMIT
     end
 
     merged
   end
 
   private def youtube_popular_queries(email : String) : Array(String)
-    return [] of String if YOUTUBE_POPULAR_QUERIES.empty?
-
     bucket = Time.utc.to_unix // 86400
     digest = sha256("#{email}\u0000youtube_popular\u0000#{bucket}")
     offset = (digest[0, 4].to_i64(base: 16) % YOUTUBE_POPULAR_QUERIES.size).to_i
@@ -815,8 +811,7 @@ module Invidious::Recommendations
     return if cleaned.empty?
 
     tokens = cleaned.split(' ').reject do |token|
-      token.empty? ||
-        DISCOVERY_STOP_WORDS.includes?(token) ||
+      DISCOVERY_STOP_WORDS.includes?(token) ||
         token.size < 2 ||
         !!token.match(/^\d+$/)
     end
@@ -825,7 +820,6 @@ module Invidious::Recommendations
     return if tokens.empty?
 
     query = tokens.first(4).join(" ")
-    return if query.empty?
 
     query
   end
@@ -864,19 +858,10 @@ module Invidious::Recommendations
       title: related_video["title"]? || "",
       author: related_video["author"]? || "",
       ucid: related_video["ucid"]? || "",
-      description_html: nil,
       length_seconds_value: length_seconds,
       published_unix: published_unix,
       views: views,
       author_verified: related_video["author_verified"]? == "true",
-      author_thumbnail: nil,
-      live_now: false,
-      premiere_timestamp_unix: nil,
-      reason_text: "",
-      source: "",
-      seed_video_id: nil,
-      seed_title: nil,
-      score_breakdown: Invidious::Recommendations::ScoreBreakdown.new,
       metadata_source: metadata_source,
     )
   end
@@ -895,11 +880,6 @@ module Invidious::Recommendations
       author_thumbnail: video.author_thumbnail,
       live_now: video.badges.live_now?,
       premiere_timestamp_unix: video.premiere_timestamp.try &.to_unix,
-      reason_text: "",
-      source: "",
-      seed_video_id: nil,
-      seed_title: nil,
-      score_breakdown: Invidious::Recommendations::ScoreBreakdown.new,
       metadata_source: metadata_source,
     )
   end
@@ -910,19 +890,11 @@ module Invidious::Recommendations
       title: video.title,
       author: video.author,
       ucid: video.ucid,
-      description_html: nil,
       length_seconds_value: video.length_seconds,
       published_unix: video.published.to_unix,
       views: video.views,
-      author_verified: false,
-      author_thumbnail: nil,
       live_now: video.live_now,
       premiere_timestamp_unix: video.premiere_timestamp.try &.to_unix,
-      reason_text: "",
-      source: "",
-      seed_video_id: nil,
-      seed_title: nil,
-      score_breakdown: Invidious::Recommendations::ScoreBreakdown.new,
       metadata_source: metadata_source,
     )
     item.is_short = video.is_short

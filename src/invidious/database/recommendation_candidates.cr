@@ -164,9 +164,7 @@ module Invidious::Database::RecommendationCandidates
       item
     end
   end
-end
 
-module Invidious::Database::RecommendationCandidates
   alias CatalogVideo = Invidious::Recommendations::Video
 
   def search(queries, excluded_ids, excluded_channels, threshold)

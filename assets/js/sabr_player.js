@@ -40,12 +40,6 @@ var SABRPlayer = (function () {
     useNetworkInformation: false
   };
 
-  // TEMP: bypass the Onesie player-response fetch and use a plain WEB getInfo()
-  // instead. The Onesie path yields a ustreamerConfig that does NOT opt us into
-  // SABR contexts (server never sends SABR_CONTEXT_UPDATE / context 5), which
-  // breaks seeking. A normal WEB getInfo() (like FreeTube's createInnertube)
-  // returns the full ustreamerConfig. Onesie to be revisited separately.
-  var BYPASS_ONESIE = false;
 
   // InnerTube client used for the /player request. WebPO tokens minted from a
   // non-youtube.com origin are never attested on the WEB client, and SABR then stops
@@ -331,7 +325,6 @@ var SABRPlayer = (function () {
         baseUrl: onesieHotConfig.baseUrl,
         timestamp: Date.now()
       };
-      // Not persisted to localStorage on purpose (baseUrl embeds a now-stale-on-proxy-change ip).
       return clientConfig;
     } catch (error) {
       console.error('[SABRPlayer]', 'Failed to fetch Onesie client config', error);
@@ -1087,7 +1080,6 @@ var SABRPlayer = (function () {
       width: fmt.width,
       height: fmt.height,
       frameRate: fmt.fps,
-      quality: fmt.quality,
       language: fmt.language,
       audioSampleRate: fmt.audio_sample_rate,
       audioChannels: fmt.audio_channels,
@@ -1666,9 +1658,6 @@ var SABRPlayer = (function () {
         videoInfo = new window.YT.VideoInfo([directResponse], innertube.actions, cpn);
         console.info('[SABRPlayer]', 'Player response fetched with the ' + playerClient() + ' client');
       } else try {
-        if (BYPASS_ONESIE) {
-          throw new Error('Onesie bypassed (BYPASS_ONESIE) - using plain WEB getInfo');
-        }
         if (typeof window.fetchOnesiePlayerResponse !== 'function' || !window.YT || !window.YT.VideoInfo) {
           throw new Error('Onesie support not loaded');
         }
@@ -1914,5 +1903,3 @@ var SABRPlayer = (function () {
     fetchOnesieConfig: fetchOnesieConfig
   };
 })();
-
-window.SABRPlayer = SABRPlayer;

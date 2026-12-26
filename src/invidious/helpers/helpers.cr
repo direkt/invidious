@@ -59,8 +59,6 @@ module Invidious::Helpers
     body = XML.parse(annotations)
     nodeset = body.xpath_nodes(%q(/document/annotations/annotation))
 
-    return if nodeset == 0
-
     has_legacy_annotations = false
     nodeset.each do |node|
       if !{"branding", "card", "drawer"}.includes? node["type"]?
@@ -127,8 +125,6 @@ module Invidious::Helpers
 
                 id += 1
               end
-            else
-              # TODO
             end
           end
         end

@@ -68,14 +68,11 @@ module Invidious::Search
         @raw_query = @raw_query[1..]
       end
 
-      # Get the page number (also common to all search types)
       @page = params["page"]?.try &.to_i? || 1
 
-      # Stop here if raw query is empty
       # NOTE: maybe raise in the future?
       return if self.empty_raw_query?
 
-      # Specific handling
       case @type
       when .channel?
         # In "channel search" mode, filters are ignored, but we still parse
@@ -100,7 +97,6 @@ module Invidious::Search
           @channel = params["channel"]? || ""
 
           if @filters.default? && @raw_query.index(/\w:\w/)
-            # Parse legacy filters from query
             @filters, @channel, @query, subs = Filters.from_legacy_filters(@raw_query)
           else
             @query = @raw_query || ""
@@ -110,7 +106,6 @@ module Invidious::Search
             # Switch to channel search mode (filters will be ignored)
             @type = Type::Channel
           elsif subs
-            # Switch to subscriptions search mode
             @type = Type::Subscriptions
           end
         end
@@ -122,7 +117,6 @@ module Invidious::Search
     def process(user : Invidious::User? = nil) : Array(SearchItem) | Array(ChannelVideo)
       items = [] of SearchItem
 
-      # Don't bother going further if search query is empty
       return items if self.empty_raw_query?
 
       case @type

@@ -183,8 +183,6 @@ module Invidious::User::Users
 
   private def apply_subscription_sort!(videos : Array(ChannelVideo), sort : String)
     case sort
-    when "published"
-      sort_channel_videos_by_published_desc!(videos)
     when "published - reverse"
       sort_channel_videos_by_published_asc!(videos)
     when "alphabetically"

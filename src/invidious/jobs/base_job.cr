@@ -24,7 +24,6 @@ abstract class Invidious::Jobs::BaseJob
         return (@cfg.enable == true)
       end
 
-      # Return true if job is disabled by config
       protected def disabled? : Bool
         return (@cfg.enable == false)
       end

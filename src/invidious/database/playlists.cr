@@ -1,8 +1,5 @@
 require "./base.cr"
 
-#
-# This module contains functions related to the "playlists" table.
-#
 module Invidious::Database::Playlists
   extend self
 
@@ -150,7 +147,6 @@ module Invidious::Database::Playlists
   #  Misc checks
   # -------------------
 
-  # Check if given playlist ID exists
   def exists?(id : String) : Bool
     request = <<-SQL
       SELECT id FROM playlists
@@ -160,7 +156,6 @@ module Invidious::Database::Playlists
     return PG_DB.query_one?(request, id, as: String).nil?
   end
 
-  # Count how many playlist a user has created.
   def count_owned_by(author : String) : Int64
     request = <<-SQL
       SELECT count(*) FROM playlists
@@ -171,9 +166,6 @@ module Invidious::Database::Playlists
   end
 end
 
-#
-# This module contains functions related to the "playlist_videos" table.
-#
 module Invidious::Database::PlaylistVideos
   extend self
 

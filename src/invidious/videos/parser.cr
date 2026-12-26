@@ -82,7 +82,6 @@ module Invidious::Videos::Parser
   end
 
   def extract_video_info(video_id : String)
-    # Fetch data from the player endpoint
     player_response = nil
     player_failed = false
     begin
@@ -172,7 +171,6 @@ module Invidious::Videos::Parser
       reason = nil
     end
 
-    # Fetch the /next endpoint for additional data.
     begin
       next_response = YoutubeAPI.next({"videoId": video_id, "params": ""})
       # Remove the microformat returned by the /next endpoint on some videos
@@ -203,7 +201,6 @@ module Invidious::Videos::Parser
       params[f] = player_response[f] if player_response[f]?
     end
 
-    # Convert URLs, if those are present
     if streaming_data = player_response["streamingData"]?
       %w[formats adaptiveFormats].each do |key|
         streaming_data.as_h[key]?.try &.as_a.each do |format|
@@ -346,7 +343,6 @@ module Invidious::Videos::Parser
     # When the microformat is missing (e.g. /next-only data) we can't know for
     # sure, so conservatively assume the video is not family safe.
     family_friendly = microformat["isFamilySafe"]?.try &.as_bool
-    family_friendly = false if family_friendly.nil?
     is_listed = video_details["isCrawlable"]?.try &.as_bool
     if is_listed.nil?
       # Without videoDetails, infer from the "Unlisted" badge: /next shows it
@@ -465,9 +461,6 @@ module Invidious::Videos::Parser
       end
     end
 
-    # description_html = video_secondary_renderer.try &.dig?("description", "runs")
-    #  .try &.as_a.try { |t| content_to_comment_html(t, video_id) }
-
     description_html = parse_description(video_secondary_renderer.try &.dig?("attributedDescription"), video_id)
 
     # Video metadata
@@ -550,8 +543,6 @@ module Invidious::Videos::Parser
       author ||= extract_text(author_info.dig?("title"))
       ucid ||= author_info.dig?("title", "runs", 0, "navigationEndpoint", "browseEndpoint", "browseId").try &.as_s
     end
-
-    # Return data
 
     if live_now
       video_type = VideoType::Livestream

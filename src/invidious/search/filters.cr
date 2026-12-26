@@ -87,7 +87,6 @@ module Invidious::Search
     # -------------------
 
     def self.parse_features(raw : Array(String)) : Features
-      # Initialize return variable
       features = Features.new(0)
 
       raw.each do |ft|
@@ -112,10 +111,8 @@ module Invidious::Search
     end
 
     def self.format_features(features : Features) : String
-      # Directly return an empty string if there are no features
       return "" if features.none?
 
-      # Initialize return variable
       str = [] of String
 
       str << "live" if features.live?
@@ -134,10 +131,8 @@ module Invidious::Search
     end
 
     def self.from_legacy_filters(str : String) : {Filters, String, String, Bool}
-      # Split search query on spaces
       members = str.split(' ')
 
-      # Output variables
       channel = ""
       filters = Filters.new
       subscriptions = false
@@ -145,9 +140,7 @@ module Invidious::Search
       # Array to hold the non-filter members
       query = [] of String
 
-      # Parse!
       members.each do |substr|
-        # Separator operators
         operators = substr.split(':')
 
         case operators[0]
@@ -196,7 +189,6 @@ module Invidious::Search
     end
 
     def self.from_iv_params(params : HTTP::Params) : Filters
-      # Temporary variables
       filters = Filters.new
 
       if type = params["type"]?
@@ -232,7 +224,6 @@ module Invidious::Search
     end
 
     def to_iv_params : HTTP::Params
-      # Temporary variables
       raw_params = {} of String => Array(String)
 
       raw_params["date"] = [@date.to_s.underscore] if !@date.none?
@@ -257,7 +248,6 @@ module Invidious::Search
     # Produce the youtube search parameters for the
     # innertube API (base64-encoded protobuf object).
     def to_yt_params(page : Int = 1) : String
-      # Initialize the embedded protobuf object
       embedded = {} of String => Int64
 
       # Add these field only if associated parameter is selected
@@ -281,7 +271,6 @@ module Invidious::Search
         embedded["26:varint"] = 1_i64 if @features.includes?(Features::VR180)
       end
 
-      # Initialize an empty protobuf object
       object = {} of String => (Int64 | String | Hash(String, Int64))
 
       # As usual, everything can be omitted if it has no value
@@ -293,7 +282,6 @@ module Invidious::Search
         object["1:varint"] = @sort.to_i64
       end
 
-      # Add page number (if provided)
       if page > 1
         object["9:varint"] = ((page - 1) * 20).to_i64
       end
@@ -312,10 +300,8 @@ module Invidious::Search
     # Function to parse the `sp` URL parameter from Youtube
     # search page. It's a base64-encoded protobuf object.
     def self.from_yt_params(params : HTTP::Params) : Filters
-      # Initialize output variable
       filters = Filters.new
 
-      # Get parameter, and check emptyness
       search_params = params["sp"]?
 
       if search_params.nil? || search_params.empty?
@@ -366,7 +352,6 @@ module Invidious::Search
         filters.sort = Sort.from_value?(sort.as_i) || Sort::Relevance
       end
 
-      # Remove URL parameter and return result
       params.delete("sp")
       return filters
     end

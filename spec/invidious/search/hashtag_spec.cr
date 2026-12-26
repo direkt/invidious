@@ -2,17 +2,14 @@ require "../../parsers_helper.cr"
 
 Spectator.describe Invidious::Hashtag do
   it "parses richItemRenderer containers (test 1)" do
-    # Enable mock
     test_content = load_mock("hashtag/martingarrix_page1")
     videos, _ = extract_items(test_content)
 
-    expect(typeof(videos)).to eq(Array(SearchItem))
     expect(videos.size).to eq(60)
 
     #
     # Random video check 1
     #
-    expect(typeof(videos[11])).to eq(SearchItem)
 
     video_11 = videos[11].as(SearchVideo)
 
@@ -34,7 +31,6 @@ Spectator.describe Invidious::Hashtag do
     #
     # Random video check 2
     #
-    expect(typeof(videos[35])).to eq(SearchItem)
 
     video_35 = videos[35].as(SearchVideo)
 
@@ -55,17 +51,14 @@ Spectator.describe Invidious::Hashtag do
   end
 
   it "parses richItemRenderer containers (test 2)" do
-    # Enable mock
     test_content = load_mock("hashtag/martingarrix_page2")
     videos, _ = extract_items(test_content)
 
-    expect(typeof(videos)).to eq(Array(SearchItem))
     expect(videos.size).to eq(60)
 
     #
     # Random video check 1
     #
-    expect(typeof(videos[41])).to eq(SearchItem)
 
     video_41 = videos[41].as(SearchVideo)
 
@@ -87,7 +80,6 @@ Spectator.describe Invidious::Hashtag do
     #
     # Random video check 2
     #
-    expect(typeof(videos[48])).to eq(SearchItem)
 
     video_48 = videos[48].as(SearchVideo)
 

@@ -61,8 +61,6 @@ module Invidious::Routes::Images
 
   # ??? maybe also for storyboards?
   def self.s_p_image(env, authority = "i9")
-    id = env.params.url["id"]
-    name = env.params.url["name"]
     url = env.request.resource
 
     headers = HTTP::Headers.new

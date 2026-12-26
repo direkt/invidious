@@ -44,7 +44,6 @@ function button_press(){
     window.location.href = url;
 };
 
-// Method to set the current page's continuation token
 // Removes the continuation parameter when a continuation token is not given
 function set_continuation(prev_ctoken = null){
     let url = window.location.href.split('?')[0];
@@ -71,7 +70,6 @@ addEventListener('DOMContentLoaded', function(){
     for (let container of next_page_containers){
         const next_page_button = container.getElementsByClassName("pure-button")
 
-        // exists?
         if (next_page_button.length > 0){
             next_page_button[0].addEventListener("click", save_data);
         }

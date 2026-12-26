@@ -11,9 +11,6 @@ module Invidious::Feeds::Trending
     when "gaming"
       browse_id = "UCOpNcN46UbXVtpKMrmU4Abg"
       params = "Egh0cmVuZGluZw%3D%3D"
-    when "livestreams"
-      browse_id = "UC4R8DWoMoI7CAwX8_LjQHig"
-      params = "EgdsaXZldGFikgEDCKEK"
     when "sports"
       browse_id = "UCEgdi0XIXXZ-qJOFPf4JSKw"
       params = "EglzcG9ydHN0YWK4AQCSAwDyBgQKAjIA"
@@ -50,7 +47,6 @@ module Invidious::Feeds::Trending
       end
     end
 
-    # Deduplicate items before returning results
     videos = extracted.select(SearchVideo | ProblematicTimelineItem)
     videos = videos.reject { |item| item.is_a?(SearchVideo) && short_form_video?(item) }
 

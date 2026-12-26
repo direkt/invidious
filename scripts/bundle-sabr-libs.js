@@ -19,7 +19,6 @@ const __dirname = path.dirname(__filename);
 const nodeModules = path.join(__dirname, '../node_modules');
 const outputDir = path.join(__dirname, '../assets/js/sabr');
 
-// Ensure output directories exist
 fs.mkdirSync(path.join(outputDir, 'googlevideo'), { recursive: true });
 
 // Create a custom entry point that exposes the googlevideo namespaces the
@@ -53,7 +52,6 @@ const commonEsbuildOptions = {
   }
 };
 
-// Bundle googlevideo with all exports
 esbuild.build({
   ...commonEsbuildOptions,
   entryPoints: [googlevideoEntryPath],

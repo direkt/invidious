@@ -299,8 +299,6 @@ def subscribe_pubsub(topic, key)
     # There's a couple missing from the above regex, namely TL and RD, which
     # don't have feeds
     topic = "playlist_id=#{topic}"
-  else
-    # TODO
   end
 
   time = Time.utc.to_unix.to_s
@@ -418,9 +416,6 @@ def invidious_companion_encrypt(data)
 end
 
 def validate_video_id(id : String) : Bool
-  # This is the video ID regex. May be need to be changed
-  # if Youtube ever decides to add more characters to their
-  # video IDs.
   /\A[a-zA-Z0-9_-]{11}\z/.matches?(id)
 end
 

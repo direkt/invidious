@@ -20,7 +20,6 @@
     <form action="/subscription_groups_ajax?action=create" method="post" class="pure-form">
         <input type="hidden" name="csrf_token" value="<%= HTML.escape(csrf) %>">
         <input type="text" name="name" required maxlength="80" placeholder="<%= HTML.escape(I18n.translate(locale, "Group name")) %>" style="min-width:16em;">
-        <input type="hidden" name="action" value="create">
         <button type="submit" class="pure-button pure-button-primary"><%= I18n.translate(locale, "Create") %></button>
     </form>
 </div>
@@ -42,7 +41,6 @@
                 <div class="pure-u-1-3" style="text-align:right;">
                     <form action="/subscription_groups_ajax?action=delete" method="post" class="pure-form" data-onsubmit="confirm" data-confirm-message="<%= HTML.escape(I18n.translate(locale, "Delete this group?")) %>">
                         <input type="hidden" name="csrf_token" value="<%= HTML.escape(csrf) %>">
-                        <input type="hidden" name="action" value="delete">
                         <input type="hidden" name="name" value="<%= HTML.escape(group[:name]) %>">
                         <button type="submit" class="pure-button pure-button-secondary"><%= I18n.translate(locale, "Delete") %></button>
                     </form>
@@ -62,7 +60,6 @@
                         <a href="/channel/<%= channel.id %>"><%= HTML.escape(channel.author) %></a>
                         <form action="/subscription_groups_ajax?action=remove_channel" method="post" class="pure-form" style="margin:0;">
                             <input type="hidden" name="csrf_token" value="<%= HTML.escape(csrf) %>">
-                            <input type="hidden" name="action" value="remove_channel">
                             <input type="hidden" name="name" value="<%= HTML.escape(group[:name]) %>">
                             <input type="hidden" name="ucid" value="<%= channel.id %>">
                             <button type="submit" class="pure-button pure-button-secondary low-profile" title="<%= HTML.escape(I18n.translate(locale, "Remove from group")) %>"><i class="icon ion-md-close"></i></button>
@@ -75,7 +72,6 @@
             <% if !outsiders.empty? %>
                 <form action="/subscription_groups_ajax?action=add_channel" method="post" class="pure-form" style="margin-top:0.5em; display:flex; gap:0.4em;">
                     <input type="hidden" name="csrf_token" value="<%= HTML.escape(csrf) %>">
-                    <input type="hidden" name="action" value="add_channel">
                     <input type="hidden" name="name" value="<%= HTML.escape(group[:name]) %>">
                     <select name="ucid" style="flex:1;">
                         <% outsiders.each do |channel| %>

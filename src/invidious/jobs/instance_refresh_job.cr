@@ -6,9 +6,6 @@ class Invidious::Jobs::InstanceListRefreshJob < Invidious::Jobs::BaseJob
 
   INSTANCES = {"INSTANCES" => [] of Tuple(String, String)}
 
-  def initialize
-  end
-
   def begin
     loop do
       begin
@@ -63,7 +60,6 @@ class Invidious::Jobs::InstanceListRefreshJob < Invidious::Jobs::BaseJob
     end
   end
 
-  # Fetches information regarding instances from api.invidious.io or an otherwise configured URL
   private def fetch_instances : Array(JSON::Any)
     begin
       # We directly call the stdlib HTTP::Client here as it allows us to negate the effects
@@ -71,7 +67,6 @@ class Invidious::Jobs::InstanceListRefreshJob < Invidious::Jobs::BaseJob
       # and as such the following request raises if we were to use force_resolve with the ipv6 value.
       instance_api_client = HTTP::Client.new(URI.parse("https://api.invidious.io"))
 
-      # Timeouts
       instance_api_client.connect_timeout = 10.seconds
       instance_api_client.dns_timeout = 10.seconds
 
@@ -84,7 +79,6 @@ class Invidious::Jobs::InstanceListRefreshJob < Invidious::Jobs::BaseJob
     return raw_instance_list
   end
 
-  # Checks if the given target instance is outdated
   private def outdated?(target_instance_version) : Bool
     remote_commit_date = target_instance_version.as_s.match(/\d{4}\.\d{2}\.\d{2}/)
     return false if !remote_commit_date

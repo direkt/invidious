@@ -39,8 +39,6 @@ if (!window.hasOwnProperty('HTMLDetailsElement') && !window.hasOwnProperty('mock
     });
 }
 
-// Monstrous global variable for handy code
-// Includes: clamp, xhr, storage.{get,set,remove}
 window.helpers = window.helpers || {
     /**
      * https://en.wikipedia.org/wiki/Clamping_(graphics)
@@ -66,10 +64,8 @@ window.helpers = window.helpers || {
         const xhr = new XMLHttpRequest();
         xhr.open(method, url);
 
-        // Default options
         xhr.responseType = 'json';
         xhr.timeout = 10000;
-        // Default options redefining
         if (options.responseType)
             xhr.responseType = options.responseType;
         if (options.timeout)
@@ -207,7 +203,6 @@ window.helpers = window.helpers || {
                     try {
                         return JSON.parse(decodeURIComponent(storageItem));
                     } catch(e) {
-                        // Erase non parsable value
                         helpers.storage.remove(key);
                     }
                 },
@@ -232,7 +227,6 @@ window.helpers = window.helpers || {
                     try {
                         return JSON.parse(decodeURIComponent(cookieBody));
                     } catch(e) {
-                        // Erase non parsable value
                         helpers.storage.remove(key);
                     }
                 }
@@ -240,7 +234,6 @@ window.helpers = window.helpers || {
             set: function (key, value) {
                 const cookie_data = encodeURIComponent(JSON.stringify(value));
 
-                // Set expiration in 2 year
                 const date = new Date();
                 date.setFullYear(date.getFullYear()+2);
 

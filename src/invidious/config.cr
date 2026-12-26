@@ -191,16 +191,13 @@ class Config
   # Pool size for HTTP requests to youtube.com and ytimg.com (each domain has a separate pool of `pool_size`).
   # Also the maximum number of concurrent requests to one host through the SABR proxy (/proxy).
   property pool_size : Int32 = 100
-  # HTTP Proxy configuration
   property http_proxy : HTTPProxyConfig? = nil
 
   # Use Innertube's transcripts API instead of timedtext for closed captions
   property use_innertube_for_captions : Bool = false
 
-  # Invidious companion
   property invidious_companion : Array(CompanionConfig) = [] of CompanionConfig
 
-  # Invidious companion API key
   property invidious_companion_key : String = ""
 
   # Semantic recommendations (local embedding sidecar)
@@ -215,7 +212,6 @@ class Config
   @[YAML::Field(converter: Preferences::StringToCookies)]
   property cookies : HTTP::Cookies = HTTP::Cookies.new
 
-  # Playlist length limit
   property playlist_length_limit : Int32 = 500
 
   # Disable easy to abuse API endpoints
@@ -311,14 +307,12 @@ class Config
                 end
             {% end %}
 
-            # Exit on fail
             if !success
                 puts %(Config.{{ ivar.id }} failed to parse #{env_value} as {{ ivar.type }})
                 exit(1)
             end
         end
 
-        # Warn when any config attribute is set to "CHANGE_ME!!"
         if config.{{ ivar.id }} == "CHANGE_ME!!"
           puts "Config: The value of '#{ {{ ivar.stringify }} }' needs to be changed!!"
           exit(1)
@@ -328,9 +322,6 @@ class Config
     if config.invidious_companion.present?
       if config.invidious_companion_key.empty?
         puts "Config: Please configure a key if you are using invidious companion."
-        exit(1)
-      elsif config.invidious_companion_key == "CHANGE_ME!!"
-        puts "Config: The value of 'invidious_companion_key' needs to be changed!!"
         exit(1)
       elsif config.invidious_companion_key.size != 16
         puts "Config: The value of 'invidious_companion_key' needs to be a size of 16 characters."

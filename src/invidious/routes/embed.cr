@@ -62,8 +62,6 @@ module Invidious::Routes::Embed
     # or `playlist=VIDEO_ID,VIDEO_ID`
     case id
     when "videoseries"
-      url = ""
-
       if plid
         begin
           playlist = Invidious::Playlists::Playlists.get_playlist(plid)
@@ -126,7 +124,6 @@ module Invidious::Routes::Embed
     user = env.get?("user").try &.as(User)
     if user
       subscriptions = user.subscriptions
-      watched = user.watched
       notifications = user.notifications
     end
     subscriptions ||= [] of String
@@ -145,16 +142,11 @@ module Invidious::Routes::Embed
       params.annotations = true
     end
 
-    # if watched && !watched.includes? id
-    #   PG_DB.exec("UPDATE users SET watched = array_append(watched, $1) WHERE email = $2", id, user.as(User).email)
-    # end
-
     # Keep the notification when no player can play the video on this instance
     playable = video.unplayable_reason.nil? && !(video.no_backend_streams? && CONFIG.disabled?("dash"))
     if CONFIG.enable_user_notifications && notifications && notifications.includes?(id) && playable
       Invidious::Database::Users.remove_notification(user.as(User), id)
       env.get("user").as(User).notifications.delete(id)
-      notifications.delete(id)
     end
 
     fmt_stream = video.fmt_stream
@@ -167,7 +159,6 @@ module Invidious::Routes::Embed
     # Always proxy DASH streams, otherwise youtube CORS headers will prevent playback
     adaptive_fmts.each { |fmt| fmt["url"] = JSON::Any.new(HttpServer::Utils.proxy_video_url(fmt["url"].as_s)) }
 
-    video_streams = video.video_streams
     audio_streams = video.audio_streams
 
     # No backend stream and SABR is disabled with DASH: nothing can play the video.

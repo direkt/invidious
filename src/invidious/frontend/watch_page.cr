@@ -59,7 +59,6 @@ module Invidious::Frontend::WatchPage
       str << " target='_blank'>"
       str << '\n'
 
-      # Hidden inputs for video id and title
       str << "<input type='hidden' name='id' value='" << video.id << "'/>\n"
       str << "<input type='hidden' name='title' value='" << HTML.escape(video.title) << "'/>\n"
 
@@ -118,8 +117,6 @@ module Invidious::Frontend::WatchPage
         str << I18n.translate(locale, "download_subtitles", I18n.translate(locale, caption.name))
         str << "</option>\n"
       end
-
-      # End of form
 
       str << "\t\t</select>\n"
       str << "\t</div>\n"

@@ -39,7 +39,6 @@ body {
   margin: 0.5em 0 1em 0;
 }
 
-/* A flex container */
 .flexible {
   display: flex;
   align-items: center;
@@ -306,7 +305,6 @@ div.thumbnail > .bottom-right-overlay {
 .length {
   padding: 1px;
   margin: -2px 0;
-  color: #fff;
   border-radius: 3px;
 }
 
@@ -749,7 +747,6 @@ footer span {
   display: block;
 }
 
-/* keyframes */
 
 @keyframes spin {
   0% {
@@ -863,9 +860,6 @@ span > select {
     color: #7c7c7c !important;
   }
 
-  .light-theme .pure-menu-heading {
-    color: #565d64;
-  }
 
   .no-theme .error-card {
     border: 1px solid black;
@@ -1096,7 +1090,6 @@ h1, h2, h3, h4, h5, p,
   border-top: 1px solid #ffffff;
 }
 
-/* Center the "invidious" logo on the search page */
 #logo > h1 { text-align: center; }
 
 /* IE11 fixes */

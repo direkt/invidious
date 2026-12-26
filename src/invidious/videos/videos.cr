@@ -413,11 +413,6 @@ def get_playable_video(id, region = nil)
   video
 end
 
-def scheduled_video_waiting_reason?(reason : String) : Bool
-  reason.starts_with?("Premieres") ||
-    reason.starts_with?("This live event will begin")
-end
-
 def fetch_video(id, region)
   # `extract_video_info` always returns a hash (it raises `NotFoundException`
   # for genuinely unavailable videos), so there is no nil case to handle here.

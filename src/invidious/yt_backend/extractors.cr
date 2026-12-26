@@ -55,7 +55,6 @@ private module Parsers
   # A videoRenderer renders a video to click on within the YouTube and Invidious UI. It is **not**
   # the watchable video itself.
   #
-  # See specs for example.
   #
   # `videoRenderer`s can be found almost everywhere on YouTube. In categories, search results, channels, etc.
   #
@@ -185,7 +184,6 @@ private module Parsers
   # A channelRenderer renders a channel to click on within the YouTube and Invidious UI. It is **not**
   # the channel page itself.
   #
-  # See specs for example.
   #
   # `channelRenderer`s can be found almost everywhere on YouTube. In categories, search results, channels, etc.
   #
@@ -301,7 +299,6 @@ private module Parsers
   # A gridPlaylistRenderer renders a playlist, that is located in a grid, to click on within the YouTube and Invidious UI.
   # It is **not** the playlist itself.
   #
-  # See specs for example.
   #
   # `gridPlaylistRenderer`s can be found on the playlist-tabs of channels and expanded categories.
   #
@@ -346,7 +343,6 @@ private module Parsers
   # A gridShowRenderer renders a playlist, that is located in a grid, to click on within the YouTube and Invidious UI.
   # It is **not** the playlist itself.
   #
-  # See specs for example.
   #
   # `gridShowRenderer`s can be found on the "shows" tab of channels.
   #
@@ -389,7 +385,6 @@ private module Parsers
   #
   # A playlistRenderer renders a playlist to click on within the YouTube and Invidious UI. It is **not** the playlist itself.
   #
-  # See specs for example.
   #
   # `playlistRenderer`s can be found almost everywhere on YouTube. In categories, search results, recommended, etc.
   #
@@ -452,7 +447,6 @@ private module Parsers
   # the various organizational sections in the channel home page. A separate one (richShelfRenderer) is used
   # for YouTube home. A shelfRenderer can also sometimes be expanded to show more content within it.
   #
-  # See specs for example.
   #
   # `shelfRenderer`s can be found almost everywhere on YouTube. In categories, search results, channels, etc.
   #
@@ -968,10 +962,6 @@ private module Parsers
         badges:             VideoBadges::None,
       })
     end
-
-    def self.parser_name
-      return {{ @type.name }}
-    end
   end
 
   # Parses an InnerTube continuationItemRenderer into a Continuation.
@@ -1003,11 +993,6 @@ private module Parsers
     end
   end
 end
-
-# The following are the extractors for extracting an array of items from
-# the internal Youtube API's JSON response. The result is then packaged into
-# a structure we can more easily use via the parsers above. Their internals are
-# identical to the item parsers.
 
 # Namespace for logic relating to extracting InnerTube's initial response to items we can parse.
 #
@@ -1290,7 +1275,6 @@ def extract_items(initial_data : InitialData, &)
 
     if container = extractor.process(unpackaged_data)
       LOGGER.debug("extract_items: Successfully unpacked container with \"#{extractor.extractor_name}\"")
-      # Extract items in container
       container.each { |item| yield item }
     else
       LOGGER.trace("extract_items: Extractor \"#{extractor.extractor_name}\" does not apply. Cycling to the next one...")
@@ -1298,7 +1282,6 @@ def extract_items(initial_data : InitialData, &)
   end
 end
 
-# Wrapper using the block function above
 def extract_items(
   initial_data : InitialData,
   author_fallback : String? = nil,

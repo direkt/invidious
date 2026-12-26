@@ -44,7 +44,6 @@
     }
 
     function updateButtonState(btn) {
-        if (!btn) return;
         var id = btn.getAttribute('data-watch-later-id');
         if (!id) return;
         var saved = has(id);
