@@ -151,9 +151,9 @@ module I18n
     return translation
   end
 
-  def translate_count(locale : String, key : String, count : Int, format = NumberFormatting::None) : String
+  def translate_count(locale : String?, key : String, count : Int, format = NumberFormatting::None) : String
     # Fallback on english if locale doesn't exist
-    locale = "en-US" if !LOCALES.has_key?(locale)
+    locale = "en-US" unless locale && LOCALES.has_key?(locale)
 
     suffix = I18next::Plurals::RESOLVER.get_suffix(locale, count)
     plural_key = key + suffix

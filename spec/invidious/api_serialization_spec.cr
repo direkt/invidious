@@ -13,16 +13,18 @@ Spectator.describe Invidious::JSONify::APIv1 do
     thumbnail = "https://example.test/avatar=s88-c"
     common = {title: "Example", id: "id", author: "Author", ucid: "UCid", author_verified: false, author_thumbnail: thumbnail, description_html: ""}
     channel = SearchChannel.new(common.merge(video_count: 1, subscriber_count: 1, channel_handle: nil, auto_generated: false))
-    search = SearchVideo.new(common.merge(published: Time.utc, views: 0_i64, length_seconds: 10, badges: VideoBadges::None, premiere_timestamp: nil))
+    search = SearchVideo.new(common.merge(published: Time.utc - 2.days, views: 1_i64, length_seconds: 10, badges: VideoBadges::None, premiere_timestamp: nil))
     playlist = SearchPlaylist.new(common.merge(video_count: 0, videos: [] of SearchPlaylistVideo, thumbnail: nil))
     category = Category.new(common.merge(contents: [channel, search, playlist] of SearchItem, url: nil, badges: nil))
     [channel, search, playlist, category].each do |entry|
       localized = JSON.build { |json| entry.to_json("en-US", json) }
-      expect(JSON.parse(localized)).to eq(JSON.parse(entry.to_json("en-US", nil)))
+      expected = JSON.parse(entry.to_json("en-US", nil))
+      expect(JSON.parse(localized)).to eq(expected)
+      expect(JSON.parse(entry.to_json)).to eq(expected)
+      expect(JSON.parse(entry.to_json(nil, nil))).to eq(expected)
     end
-    [channel, playlist].each do |entry|
-      expect(JSON.parse(JSON.build { |json| entry.to_json(json) })).to eq(JSON.parse(entry.to_json("en-US", nil)))
-    end
+    expect(JSON.parse(search.to_json)["viewCountText"].as_s).to eq("1 view")
+    expect(JSON.parse(search.to_json("fr", nil))["viewCountText"].as_s).to eq("1 vue")
     contents = JSON.parse(category.to_json("en-US", nil))["contents"].as_a
     expect(contents.map(&.["type"].as_s)).to eq(%w[channel video playlist])
     recommendation = Invidious::Recommendations::Video.new("id", "Example", "Author", "UCid", author_thumbnail: thumbnail)
