@@ -14,7 +14,7 @@ module Invidious::Database::Playlists
     playlist_array = playlist.to_a
 
     request = <<-SQL
-      INSERT INTO playlists
+      INSERT INTO playlists (#{InvidiousPlaylist::SQL_COLUMNS})
       VALUES (#{arg_array(playlist_array)})
       SQL
 
@@ -96,7 +96,7 @@ module Invidious::Database::Playlists
 
   def select(*, id : String) : InvidiousPlaylist?
     request = <<-SQL
-      SELECT * FROM playlists
+      SELECT #{InvidiousPlaylist::SQL_COLUMNS} FROM playlists
       WHERE id = $1
       SQL
 
@@ -105,7 +105,7 @@ module Invidious::Database::Playlists
 
   def select_all(*, author : String) : Array(InvidiousPlaylist)
     request = <<-SQL
-      SELECT * FROM playlists
+      SELECT #{InvidiousPlaylist::SQL_COLUMNS} FROM playlists
       WHERE author = $1
       SQL
 
@@ -118,7 +118,7 @@ module Invidious::Database::Playlists
 
   def select_like_iv(email : String) : Array(InvidiousPlaylist)
     request = <<-SQL
-      SELECT * FROM playlists
+      SELECT #{InvidiousPlaylist::SQL_COLUMNS} FROM playlists
       WHERE author = $1 AND id LIKE 'IV%'
       ORDER BY created
       SQL
@@ -128,7 +128,7 @@ module Invidious::Database::Playlists
 
   def select_not_like_iv(email : String) : Array(InvidiousPlaylist)
     request = <<-SQL
-      SELECT * FROM playlists
+      SELECT #{InvidiousPlaylist::SQL_COLUMNS} FROM playlists
       WHERE author = $1 AND id NOT LIKE 'IV%'
       ORDER BY created
       SQL
@@ -187,7 +187,7 @@ module Invidious::Database::PlaylistVideos
     video_array = video.to_a
 
     request = <<-SQL
-      INSERT INTO playlist_videos
+      INSERT INTO playlist_videos (#{PlaylistVideo::SQL_COLUMNS})
       VALUES (#{arg_array(video_array)})
       SQL
 
@@ -218,7 +218,7 @@ module Invidious::Database::PlaylistVideos
 
   def select(plid : String, index : VideoIndex, offset, limit = 100) : Array(PlaylistVideo)
     request = <<-SQL
-      SELECT * FROM playlist_videos
+      SELECT #{PlaylistVideo::SQL_COLUMNS} FROM playlist_videos
       WHERE plid = $1
       ORDER BY array_position($2, index)
       LIMIT $3

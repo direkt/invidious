@@ -327,7 +327,7 @@ module Invidious::Database::RecommendationSeeds
 
   def select_recent(email : String, limit : Int32 = 48) : Array(Invidious::Database::RecommendationSeedRecord)
     request = <<-SQL
-      SELECT * FROM recommendation_seeds s
+      SELECT #{Invidious::Database::RecommendationSeedRecord::SQL_COLUMNS} FROM recommendation_seeds s
       WHERE email = $1 AND NOT EXISTS (SELECT 1 FROM recommendation_feedback f
         WHERE f.email = s.email AND f.target_id = s.video_id AND f.action = 'ignore' AND f.target_type = 'video')
       ORDER BY watched_at DESC
@@ -437,7 +437,7 @@ module Invidious::Database::RecommendationFeedback
 
   def select(email : String) : Array(Invidious::Database::RecommendationFeedbackRecord)
     request = <<-SQL
-      SELECT * FROM recommendation_feedback
+      SELECT #{Invidious::Database::RecommendationFeedbackRecord::SQL_COLUMNS} FROM recommendation_feedback
       WHERE email = $1
       ORDER BY updated DESC
       SQL
@@ -511,7 +511,7 @@ module Invidious::Database::VideoRecommendations
     return [] of Invidious::Database::RecommendationSnapshotRecord if source_ids.empty?
 
     request = <<-SQL
-      SELECT * FROM video_recommendations
+      SELECT #{Invidious::Database::RecommendationSnapshotRecord::SQL_COLUMNS} FROM video_recommendations
       WHERE source_video_id = ANY($1)
       SQL
 
@@ -523,13 +523,13 @@ module Invidious::Database::RecommendationCaches
   extend self
 
   def select(email : String, mode : String = "balanced") : Invidious::Database::RecommendationFeedCacheRecord?
-    PG_DB.query_one?("SELECT * FROM recommendation_feeds WHERE email = $1 AND mode = $2", email, mode,
+    PG_DB.query_one?("SELECT #{Invidious::Database::RecommendationFeedCacheRecord::SQL_COLUMNS} FROM recommendation_feeds WHERE email = $1 AND mode = $2", email, mode,
       as: Invidious::Database::RecommendationFeedCacheRecord)
   end
 
   def select_generation(email : String, generation : String, mode : String, page_size : Int32) : Invidious::Database::RecommendationFeedCacheRecord?
     PG_DB.query_one?(<<-SQL, email, generation, mode, page_size, as: Invidious::Database::RecommendationFeedCacheRecord)
-      SELECT * FROM recommendation_feed_generations
+      SELECT #{Invidious::Database::RecommendationFeedCacheRecord::SQL_COLUMNS} FROM recommendation_feed_generations
       WHERE email = $1 AND generation = $2 AND mode = $3 AND page_size = $4
         AND updated >= now() - interval '1 day'
       SQL

@@ -220,7 +220,7 @@ module Invidious::Channels::Channels
     return channel.not_nil!
   end
 
-  private def insert_channel_video(video : SearchVideo, *, is_short : Bool = false)
+  private def insert_channel_video(video : SearchVideo, *, is_short : Bool = false, with_premiere_timestamp : Bool = true)
     channel_video = ChannelVideo.new({
       id:                 video.id,
       title:              video.title,
@@ -235,9 +235,9 @@ module Invidious::Channels::Channels
       is_short:           is_short,
     })
 
-    upsert_result = Invidious::Database::ChannelVideos.insert(channel_video, with_premiere_timestamp: true)
+    upsert_result = Invidious::Database::ChannelVideos.insert(channel_video, with_premiere_timestamp: with_premiere_timestamp)
     if upsert_result.inserted?
-      NOTIFICATION_CHANNEL.send(VideoNotification.from_video(channel_video))
+      VideoNotification.enqueue(channel_video)
     end
   end
 
@@ -381,7 +381,7 @@ module Invidious::Channels::Channels
           .xpath_node("media:group/media:community/media:statistics", namespaces)
           .try &.["views"]?.try &.to_i64? || 0_i64
 
-        channel_video = videos_by_id[video_id]?
+        channel_video = videos_by_id.delete(video_id)
         short = shorts_by_id[video_id]?
         # Undated Shorts lockups contain a placeholder duration of 60 seconds.
         # Never overwrite a real duration with it.
@@ -417,15 +417,19 @@ module Invidious::Channels::Channels
 
         if upsert_result.inserted?
           LOGGER.trace("fetch_channel: #{ucid} : video #{video_id} : Inserted, updating subscriptions")
-          NOTIFICATION_CHANNEL.send(VideoNotification.from_video(video))
+          VideoNotification.enqueue(video)
         else
           LOGGER.trace("fetch_channel: #{ucid} : video #{video_id} : Updated")
         end
       end
 
       if pull_all_videos
-        loop do
-          # Keep fetching videos using the continuation token retrieved earlier
+        # RSS has exact timestamps but may cover only part of the first page.
+        videos_by_id.each_value do |video|
+          insert_channel_video(video, with_premiere_timestamp: false) if Time.utc - video.published > 1.minute
+        end
+
+        while continuation
           videos, continuation = IV::Channel::Tabs.get_videos(channel, continuation: continuation)
 
           count = 0
@@ -450,12 +454,12 @@ module Invidious::Channels::Channels
             if Time.utc - video.published > 1.minute
               upsert_result = Invidious::Database::ChannelVideos.insert(video)
               if upsert_result.inserted?
-                NOTIFICATION_CHANNEL.send(VideoNotification.from_video(video))
+                VideoNotification.enqueue(video)
               end
             end
           end
 
-          break if count < 25
+          break if count < 25 || continuation.nil?
           sleep 500.milliseconds
         end
       end

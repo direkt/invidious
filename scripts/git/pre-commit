@@ -1,17 +1,24 @@
-# Useful precomit hooks
-# Please see https://git-scm.com/book/en/v2/Customizing-Git-Git-Hooks for instructions on installation.
+#!/usr/bin/env bash
+set -eo pipefail
 
-# Crystal linter
-# This is a modified version of the pre-commit hook from the crystal repo. https://github.com/crystal-lang/crystal/blob/master/scripts/git/pre-commit
-# Please refer to that if you'd like an version that doesn't automatically format staged files.
-changed_cr_files=$(git diff --cached --name-only --diff-filter=ACM | grep '\.cr$')
-if [ ! -z "$changed_cr_files" ]; then
-  if [ -x bin/crystal ]; then
-    # use bin/crystal wrapper when available to run local compiler build
-    bin/crystal tool format $changed_cr_files >&2
-  else
-    crystal tool format $changed_cr_files >&2
-  fi
-
-  git add $changed_cr_files
+compiler=crystal
+if [[ -x bin/crystal ]]; then
+  compiler=bin/crystal
 fi
+
+git diff --cached --name-only --diff-filter=ACMR -z -- '*.cr' |
+while IFS= read -r -d '' file; do
+  if [[ -L "$file" ]]; then
+    continue
+  fi
+  if git --literal-pathspecs diff --quiet -- "$file"; then
+    "$compiler" tool format "./$file" >&2
+    git --literal-pathspecs add -- "$file"
+  else
+    # Check only the staged blob. Formatting the worktree would include other edits.
+    if ! git show ":$file" | "$compiler" tool format --check - >/dev/null; then
+      echo "Check formatting of the staged changes in $file" >&2
+      exit 1
+    fi
+  fi
+done

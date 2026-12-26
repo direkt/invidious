@@ -15,22 +15,19 @@ struct YoutubeConnectionPool
   end
 
   def client(&)
-    conn = pool.checkout
-    # Proxy needs to be reinstated every time we get a client from the pool
-    configure_proxy(conn) if CONFIG.http_proxy
-
-    begin
-      response = yield conn
-    rescue
-      conn.close
-      conn = make_client(url, force_resolve: true)
-
-      response = yield conn
-    ensure
-      pool.release(conn)
+    pool.checkout do |conn|
+      # Reopen the socket on the same client so DB::Pool still owns the retry.
+      configure_proxy(conn) if CONFIG.http_proxy
+      begin
+        yield conn
+      rescue
+        conn.close
+        configure_proxy(conn) if CONFIG.http_proxy
+        yield conn
+      ensure
+        conn.close if CONFIG.http_proxy
+      end
     end
-
-    response
   end
 
   private def build_pool
@@ -42,7 +39,7 @@ struct YoutubeConnectionPool
     )
 
     DB::Pool(HTTP::Client).new(options) do
-      next make_client(url, force_resolve: true)
+      next make_client(url, force_resolve: true, use_http_proxy: false)
     end
   end
 end
@@ -52,13 +49,20 @@ end
 # This is used as the resource for the `CompanionPool` as to allow the ability to
 # proxy the requests to Invidious companion from Invidious directly.
 # Instead of setting up routes in a reverse proxy.
-struct CompanionWrapper
+class CompanionWrapper
   property client : HTTP::Client
   property companion : Config::CompanionConfig
 
   def initialize(companion : Config::CompanionConfig)
     @companion = companion
     @client = make_client(companion.private_url, use_http_proxy: false)
+  end
+
+  # Keep the pool's wrapper identity when switching companion on retry.
+  def reconnect(companion : Config::CompanionConfig)
+    close
+    @client = make_client(companion.private_url, use_http_proxy: false)
+    @companion = companion
   end
 
   def close
@@ -85,23 +89,14 @@ struct CompanionConnectionPool
   end
 
   def client(&)
-    wrapper = pool.checkout
-
-    begin
-      response = yield wrapper
-    rescue
-      wrapper.close
-
-      companion = CONFIG.invidious_companion.sample
-      make_client(companion.private_url, use_http_proxy: false)
-      wrapper = CompanionWrapper.new(companion: companion)
-
-      response = yield wrapper
-    ensure
-      pool.release(wrapper)
+    pool.checkout do |wrapper|
+      begin
+        yield wrapper
+      rescue
+        wrapper.reconnect(CONFIG.invidious_companion.sample)
+        yield wrapper
+      end
     end
-
-    response
   end
 end
 

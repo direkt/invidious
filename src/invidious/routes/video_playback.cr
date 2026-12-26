@@ -235,94 +235,139 @@ module Invidious::Routes::VideoPlayback
         return Errors.error_template(403, "Administrator has disabled this endpoint.")
       end
 
-      content_length = nil
-      first_chunk = true
-      range_start, range_end = parse_range(env.request.headers["Range"]?)
-      chunk_start = range_start
-      chunk_end = range_end
+      return stream_video(env, client, url, headers, region) do
+        make_client(URI.parse(host), region, force_resolve: true)
+      end
+    end
+    client.close
+  end
 
-      if !chunk_end || chunk_end - chunk_start > HTTP_CHUNK_SIZE
-        chunk_end = chunk_start + HTTP_CHUNK_SIZE - 1
+  def self.stream_video(env, client, url, headers, region, &)
+    query_params = env.params.query
+    content_length = nil
+    first_chunk = true
+    range_start, range_end = parse_range(env.request.headers["Range"]?)
+    chunk_start = range_start
+    chunk_end = range_end
+
+    if !chunk_end || chunk_end - chunk_start >= HTTP_CHUNK_SIZE
+      chunk_end = chunk_start + HTTP_CHUNK_SIZE - 1
+    end
+
+    retried = false
+    buffer = Bytes.new(IO::DEFAULT_BUFFER_SIZE)
+    loop do
+      if !range_end && content_length
+        range_end = content_length - 1
       end
 
-      # TODO: Record bytes written so we can restart after a chunk fails
-      loop do
-        if !range_end && content_length
-          range_end = content_length
-        end
+      if range_end && chunk_start > range_end
+        break
+      end
 
-        if range_end && chunk_start > range_end
-          break
-        end
+      if range_end && chunk_end > range_end
+        chunk_end = range_end
+      end
 
-        if range_end && chunk_end > range_end
-          chunk_end = range_end
-        end
+      headers["Range"] = "bytes=#{chunk_start}-#{chunk_end}"
+      resumable = true
+      incomplete = false
 
-        headers["Range"] = "bytes=#{chunk_start}-#{chunk_end}"
+      begin
+        client.get(url, headers) do |resp|
+          encoding = resp.headers["Content-Encoding"]?
+          encoded = encoding && encoding != "identity"
+          if retried
+            # A server ignoring Range would duplicate bytes already streamed.
+            range = resp.headers["Content-Range"]?
+            if encoded || resp.status_code != 206 || !range.try(&.starts_with?("bytes #{chunk_start}-"))
+              env.response.status_code = 502 if first_chunk
+              return
+            end
+          end
 
-        begin
-          client.get(url, headers) do |resp|
-            if first_chunk
-              if !env.request.headers["Range"]? && resp.status_code == 206
-                env.response.status_code = 200
-              else
-                env.response.status_code = resp.status_code
-              end
+          if first_chunk
+            if !env.request.headers["Range"]? && resp.status_code == 206
+              env.response.status_code = 200
+            else
+              env.response.status_code = resp.status_code
+            end
 
-              resp.headers.each do |key, value|
-                if !RESPONSE_HEADERS_BLACKLIST.includes?(key.downcase) && key.downcase != "content-range"
-                  env.response.headers[key] = value
-                end
-              end
-
-              env.response.headers["Access-Control-Allow-Origin"] = "*"
-
-              if location = resp.headers["Location"]?
-                url = Invidious::HttpServer::Utils.proxy_video_url(location, region: region)
-
-                if title = query_params["title"]?
-                  url = "#{url}&title=#{URI.encode_www_form(title)}"
-                end
-
-                env.redirect url
-                break
-              end
-
-              if title = query_params["title"]?
-                # https://blog.fastmail.com/2011/06/24/download-non-english-filenames/
-                filename = URI.encode_www_form(title, space_to_plus: false)
-                header = "attachment; filename=\"#{filename}\"; filename*=UTF-8''#{filename}"
-                env.response.headers["Content-Disposition"] = header
-              end
-
-              if !resp.headers.includes_word?("Transfer-Encoding", "chunked")
-                content_length = resp.headers["Content-Range"].split("/")[-1].to_i64
-                if env.request.headers["Range"]?
-                  env.response.headers["Content-Range"] = "bytes #{range_start}-#{range_end || (content_length - 1)}/#{content_length}"
-                  env.response.content_length = ((range_end.try &.+ 1) || content_length) - range_start
-                else
-                  env.response.content_length = content_length
-                end
+            resp.headers.each do |key, value|
+              if !RESPONSE_HEADERS_BLACKLIST.includes?(key.downcase) && key.downcase != "content-range"
+                env.response.headers[key] = value
               end
             end
 
-            Invidious::Helpers.proxy_file(resp, env)
+            env.response.headers["Access-Control-Allow-Origin"] = "*"
+
+            if location = resp.headers["Location"]?
+              url = Invidious::HttpServer::Utils.proxy_video_url(location, region: region)
+
+              if title = query_params["title"]?
+                url = "#{url}&title=#{URI.encode_www_form(title)}"
+              end
+
+              return env.redirect url
+            end
+
+            if title = query_params["title"]?
+              # https://blog.fastmail.com/2011/06/24/download-non-english-filenames/
+              filename = URI.encode_www_form(title, space_to_plus: false)
+              header = "attachment; filename=\"#{filename}\"; filename*=UTF-8''#{filename}"
+              env.response.headers["Content-Disposition"] = header
+            end
+
+            if !resp.headers.includes_word?("Transfer-Encoding", "chunked")
+              content_length = resp.headers["Content-Range"].split("/")[-1].to_i64
+              if env.request.headers["Range"]?
+                env.response.headers["Content-Range"] = "bytes #{range_start}-#{range_end || (content_length - 1)}/#{content_length}"
+                env.response.content_length = ((range_end.try &.+ 1) || content_length) - range_start
+              else
+                env.response.content_length = content_length
+              end
+            end
+            first_chunk = false
           end
-        rescue ex
-          if ex.message != "Error reading socket: Connection reset by peer"
-            break
+
+          if encoded
+            # Re-encoded bytes don't correspond to upstream range offsets.
+            resumable = false
+            Invidious::Helpers.proxy_file(resp, env)
           else
-            client.close
-            client = make_client(URI.parse(host), region, force_resolve: true)
+            while (size = resp.body_io.read(buffer)) > 0
+              resumable = false
+              env.response.write(buffer[0, size])
+              chunk_start += size
+              resumable = true
+            end
+            # A fixed-length response can reach EOF without raising an error.
+            if resp.status_code == 206 && content_length
+              incomplete = chunk_start <= chunk_end && chunk_start < content_length
+            end
           end
         end
-
-        chunk_start = chunk_end + 1
-        chunk_end += HTTP_CHUNK_SIZE
-        first_chunk = false
+      rescue ex
+        break unless resumable && ex.is_a?(IO::Error)
+        break unless ex.os_error == Errno::ECONNRESET || ex.message == "Error reading socket: Connection reset by peer"
+        incomplete = true
       end
+
+      if incomplete
+        break if retried
+        client.close
+        client = yield
+        if chunk_start <= chunk_end
+          retried = true
+          next
+        end
+      end
+
+      chunk_start = chunk_end + 1
+      chunk_end += HTTP_CHUNK_SIZE
+      retried = false
     end
+  ensure
     client.close
   end
 

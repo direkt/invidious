@@ -6,7 +6,7 @@ module Invidious::Jobs
   #
   # jobs:
   #   job_name:
-  #     enabled: true
+  #     enable: true
   #     some_property: "value"
   #
   macro finished
@@ -18,6 +18,10 @@ module Invidious::Jobs
         {% class_name = sc.id.split("::").last.id.gsub(/Job$/, "").underscore %}
 
         getter {{ class_name }} = {{ sc.name }}::Config.new
+
+        def configure(job : {{ sc.name }})
+          job.cfg = {{ class_name }}
+        end
       {% end %}
 
       def initialize
@@ -26,6 +30,7 @@ module Invidious::Jobs
   end
 
   def self.register(job : BaseJob)
+    CONFIG.jobs.configure(job)
     JOBS << job
   end
 

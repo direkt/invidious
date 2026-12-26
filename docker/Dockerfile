@@ -60,20 +60,27 @@ RUN crystal run ./scripts/fetch-sabr-dependencies.cr
 FROM dependabot-crystal AS builder
 
 RUN apk add --no-cache sqlite-static yaml-static
-RUN apk del openssl-dev openssl-libs-static
-
-ARG release
 
 WORKDIR /invidious
 COPY ./shard.yml ./shard.yml
 COPY ./shard.lock ./shard.lock
-RUN shards install --production
+RUN shards install --frozen --skip-executables
 
 COPY ./src/ ./src/
+COPY ./spec/ ./spec/
+COPY ./config/config.example.yml ./config/config.example.yml
+COPY ./locales/ ./locales/
+# Before a local Docker build, run git submodule update --init mocks.
+COPY ./mocks/ ./mocks/
 
-RUN crystal spec -v --warnings all \
+RUN --mount=type=cache,target=/root/.cache/crystal crystal spec -v --warnings all \
     --link-flags "-lxml2 -llzma"
 
+# The specs link the system OpenSSL dynamically. Only the static application
+# build below uses the separately compiled OpenSSL.
+RUN apk del openssl-dev openssl-libs-static
+
+ARG release
 ARG OPENSSL_VERSION
 COPY --from=openssl /openssl-${OPENSSL_VERSION} /openssl-${OPENSSL_VERSION}
 

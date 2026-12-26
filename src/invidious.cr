@@ -233,9 +233,7 @@ CONNECTION_CHANNEL   = ::Channel({Bool, ::Channel(PQ::Notification)}).new(32)
 Invidious::Jobs.register Invidious::Jobs::NotificationJob.new(NOTIFICATION_CHANNEL, CONNECTION_CHANNEL, CONFIG.database_url)
 
 Invidious::Jobs.register Invidious::Jobs::ClearExpiredItemsJob.new
-recommendation_catalog_job = Invidious::Jobs::RecommendationCatalogJob.new
-recommendation_catalog_job.cfg = CONFIG.jobs.recommendation_catalog
-Invidious::Jobs.register recommendation_catalog_job
+Invidious::Jobs.register Invidious::Jobs::RecommendationCatalogJob.new
 
 if CONFIG.refresh_recent_views_enabled
   Invidious::Jobs.register Invidious::Jobs::RefreshRecentViewsJob.new(

@@ -534,6 +534,8 @@ module Invidious::Routes::API::V1::Authenticated
   end
 
   def self.notifications(env)
+    return Errors.error_json(503, "Notifications are disabled.") unless CONFIG.jobs.notification.enable
+
     env.response.content_type = "text/event-stream"
 
     raw_topics = env.params.body["topics"]? || env.params.query["topics"]?

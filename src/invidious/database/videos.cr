@@ -5,7 +5,7 @@ module Invidious::Database::Videos
 
   def insert(video : Video)
     request = <<-SQL
-      INSERT INTO videos
+      INSERT INTO videos (#{Video::SQL_COLUMNS})
       VALUES ($1, $2, $3)
       ON CONFLICT (id) DO NOTHING
       SQL
@@ -43,7 +43,7 @@ module Invidious::Database::Videos
 
   def select(id : String) : Video?
     request = <<-SQL
-      SELECT * FROM videos
+      SELECT #{Video::SQL_COLUMNS} FROM videos
       WHERE id = $1
       SQL
 
@@ -54,7 +54,7 @@ module Invidious::Database::Videos
     return [] of Video if ids.empty?
 
     request = <<-SQL
-      SELECT * FROM videos
+      SELECT #{Video::SQL_COLUMNS} FROM videos
       WHERE id = ANY($1)
       SQL
 

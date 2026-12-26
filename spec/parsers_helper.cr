@@ -19,8 +19,9 @@ require "../src/invidious/helpers/serialized_yt_data"
 require "../src/invidious/yt_backend/extractors"
 require "../src/invidious/yt_backend/extractors_utils"
 
-OUTPUT = File.open(File::NULL, "w")
-LOGGER = Invidious::LogHandler.new(OUTPUT, LogLevel::Off)
+HOST_URL = "http://127.0.0.1:3000"
+OUTPUT   = File.open(File::NULL, "w")
+LOGGER   = Invidious::LogHandler.new(OUTPUT, LogLevel::Off)
 
 def load_mock(file) : Hash(String, JSON::Any)
   file = File.join(__DIR__, "..", "mocks", file + ".json")

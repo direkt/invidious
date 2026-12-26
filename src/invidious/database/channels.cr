@@ -14,7 +14,7 @@ module Invidious::Database::Channels
     channel_array = channel.to_a
 
     request = <<-SQL
-      INSERT INTO channels
+      INSERT INTO channels (#{InvidiousChannel::SQL_COLUMNS})
       VALUES (#{arg_array(channel_array)})
       SQL
 
@@ -68,7 +68,7 @@ module Invidious::Database::Channels
 
   def select(id : String) : InvidiousChannel?
     request = <<-SQL
-      SELECT * FROM channels
+      SELECT #{InvidiousChannel::SQL_COLUMNS} FROM channels
       WHERE id = $1
       SQL
 
@@ -79,7 +79,7 @@ module Invidious::Database::Channels
     return [] of InvidiousChannel if ids.empty?
 
     request = <<-SQL
-      SELECT * FROM channels
+      SELECT #{InvidiousChannel::SQL_COLUMNS} FROM channels
       WHERE id = ANY($1)
       SQL
 
@@ -167,7 +167,7 @@ module Invidious::Database::ChannelVideos
         WHERE id = $1
       ),
       upsert AS (
-        INSERT INTO channel_videos
+        INSERT INTO channel_videos (#{ChannelVideo::SQL_COLUMNS})
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         ON CONFLICT (id) DO UPDATE
         SET title = $2, published = $3, updated = $4, ucid = $5,
@@ -201,7 +201,7 @@ module Invidious::Database::ChannelVideos
     return [] of ChannelVideo if ids.empty?
 
     request = <<-SQL
-      SELECT * FROM channel_videos
+      SELECT #{ChannelVideo::SQL_COLUMNS} FROM channel_videos
       WHERE id = ANY($1)
       ORDER BY published DESC
       SQL
@@ -211,7 +211,7 @@ module Invidious::Database::ChannelVideos
 
   def select_notfications(ucid : String, since : Time) : Array(ChannelVideo)
     request = <<-SQL
-      SELECT * FROM channel_videos
+      SELECT #{ChannelVideo::SQL_COLUMNS} FROM channel_videos
       WHERE ucid = $1 AND published > $2
       ORDER BY published DESC
       LIMIT 15
@@ -222,7 +222,7 @@ module Invidious::Database::ChannelVideos
 
   def select_popular_videos : Array(ChannelVideo)
     request = <<-SQL
-      SELECT DISTINCT ON (ucid) *
+      SELECT DISTINCT ON (ucid) #{ChannelVideo::SQL_COLUMNS}
       FROM channel_videos
       WHERE ucid IN (SELECT channel FROM (SELECT UNNEST(subscriptions) AS channel FROM users) AS d
       GROUP BY channel ORDER BY COUNT(channel) DESC LIMIT 40)

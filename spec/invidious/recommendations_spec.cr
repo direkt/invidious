@@ -1,5 +1,5 @@
 require "../spec_helper"
-require "./user/preferences_spec"
+require "../config_helper"
 require "../../src/invidious/user/user"
 require "../../src/invidious/user/converters"
 require "../../src/invidious/database/recommendations"

@@ -3,7 +3,7 @@
 require "digest/md5"
 require "../parsers_helper"
 require "athena-negotiation"
-require "../invidious/user/preferences_spec"
+require "../config_helper"
 require "../../src/invidious/user/user"
 require "../../src/invidious/user/converters"
 require "../../src/invidious/user/users"
@@ -55,6 +55,63 @@ end
 Spectator.describe "Custom database features" do
   before_each do
     reset_review_database
+  end
+
+  it "initializes the recommendation schema on fresh check_tables startup" do
+    config = Config.from_yaml("check_tables: true")
+    Invidious::Database.check_integrity(config)
+    expect(Invidious::Database::RecommendationImpressions.select_recent("fresh@example.test")).to be_empty
+    expect(PG_DB.query_one("SELECT count(*) FROM recommendation_feed_generations", as: Int64)).to eq(0_i64)
+    PG_DB.exec("SELECT recommendation_public_item(item), hydration_failures, first_views FROM recommendation_candidates")
+    expect(Invidious::Database::Migrator.new(PG_DB).pending_migrations?).to be_false
+  end
+
+  it "repairs missing columns while retaining custom columns and rows" do
+    PG_DB.exec("CREATE TABLE channel_videos (id text, custom text, title text)")
+    PG_DB.exec("INSERT INTO channel_videos VALUES ('abc', 'keep', 'Video')")
+    PG_DB.exec("CREATE UNLOGGED TABLE videos (id text, info text)")
+    2.times do
+      Invidious::Database.check_table("channel_videos", ChannelVideo)
+      Invidious::Database.check_table("videos", Video)
+    end
+    expect(PG_DB.query_one("SELECT custom, title, is_short FROM channel_videos", as: {String, String, Bool})).to eq({"keep", "Video", false})
+    PG_DB.exec("INSERT INTO videos (id, updated) VALUES ('abc', now())")
+
+    PG_DB.exec("CREATE TABLE users (subscriptions text[], email text)")
+    view_sql = Invidious::User::Users::MATERIALIZED_VIEW_SQL.call("viewer@example.test")
+    PG_DB.exec("CREATE MATERIALIZED VIEW subscriptions_test AS #{view_sql}")
+    expect(Invidious::Database.get_column_array(PG_DB, "subscriptions_test")).to eq(ChannelVideo.type_array)
+  end
+
+  it "round-trips a user after adding a missing column to a customized table" do
+    PG_DB.exec("CREATE TABLE users (email text PRIMARY KEY, custom text DEFAULT 'keep')")
+    Invidious::Database.check_table("users", Invidious::User)
+    user = review_user
+    Invidious::Database::Users.insert(user)
+    saved = Invidious::Database::Users.select(email: user.email).not_nil!
+    expect(saved.subscriptions).to eq(user.subscriptions)
+    expect(PG_DB.query_one("SELECT custom FROM users", as: String)).to eq("keep")
+  end
+
+  it "rolls back incomplete bootstrap so a fresh startup can retry" do
+    PG_DB.exec("CREATE TYPE public.channels AS ENUM ('conflict')")
+    expect { Invidious::Database.check_integrity(Config.from_yaml("check_tables: true")) }.to raise_error(PQ::PQError)
+    expect(PG_DB.query_one("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'", as: Int64)).to eq(0_i64)
+  end
+
+  it "serializes concurrent first starts without rerunning migrations" do
+    results = Channel(Exception?).new
+    2.times do
+      spawn do
+        Invidious::Database.check_integrity(Config.from_yaml("check_tables: true"))
+        results.send(nil)
+      rescue ex
+        results.send(ex)
+      end
+    end
+    errors = Array.new(2) { results.receive }.compact
+    expect(errors.map(&.message)).to be_empty
+    expect(PG_DB.query_one("SELECT count(*) FROM invidious_migrations", as: Int64)).to eq(Invidious::Database::Migrator.migrations.size)
   end
 
   it "repairs every legacy version-14 table combination and runs only once" do

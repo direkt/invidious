@@ -5,7 +5,7 @@ module Invidious::Database::Annotations
 
   def insert(id : String, annotations : String)
     request = <<-SQL
-      INSERT INTO annotations
+      INSERT INTO annotations (#{Annotation::SQL_COLUMNS})
       VALUES ($1, $2)
       ON CONFLICT DO NOTHING
       SQL
@@ -15,7 +15,7 @@ module Invidious::Database::Annotations
 
   def select(id : String) : Annotation?
     request = <<-SQL
-      SELECT * FROM annotations
+      SELECT #{Annotation::SQL_COLUMNS} FROM annotations
       WHERE id = $1
       SQL
 

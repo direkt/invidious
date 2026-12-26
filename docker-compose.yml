@@ -55,7 +55,8 @@ services:
         max-size: "1G"
         max-file: "4"
     depends_on:
-      - invidious-db
+      invidious-db:
+        condition: service_healthy
 
   companion:
     image: invidious-companion-custom:latest
@@ -99,14 +100,12 @@ services:
     restart: unless-stopped
     volumes:
       - /opt/invidious/postgresdata:/var/lib/postgresql/data
-      - /opt/invidious/config/sql:/config/sql
-      - /opt/invidious/docker/init-invidious-db.sh:/docker-entrypoint-initdb.d/init-invidious-db.sh
     environment:
       POSTGRES_DB: invidious
       POSTGRES_USER: kemal
       POSTGRES_PASSWORD: kemal
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
 
   embedder:
     image: invidious-embedder:latest

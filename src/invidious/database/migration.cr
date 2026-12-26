@@ -21,11 +21,13 @@ abstract class Invidious::Database::Migration
     # but this is an extra check to make sure a migration doesn't run twice
     return if completed?
 
-    @db.transaction do |txn|
-      up(txn.connection)
-      track(txn.connection)
-      @completed = true
-    end
+    @db.transaction { |txn| apply(txn.connection) }
+    @completed = true
+  end
+
+  def apply(conn : DB::Connection)
+    up(conn)
+    track(conn)
   end
 
   def version : Int64

@@ -9,6 +9,8 @@ module DB::Serializable
           }}
         end
 
+        SQL_COLUMNS = type_array.join(", ")
+
         def initialize(tuple)
           \{% for var in @type.instance_vars %}
             \{% ann = var.annotation(::DB::Field) %}

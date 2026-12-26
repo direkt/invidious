@@ -7,7 +7,7 @@ module Invidious::User::Users
   SUBSCRIPTION_DISTINCT_ORDER_SQL = "ucid, published DESC, id DESC"
 
   # Materialized views may not be defined using bound parameters (`$1` as used elsewhere)
-  MATERIALIZED_VIEW_SQL = ->(email : String) { "SELECT cv.* FROM channel_videos cv WHERE EXISTS (SELECT subscriptions FROM users u WHERE cv.ucid = ANY (u.subscriptions) AND u.email = E'#{email.gsub({'\'' => "\\'", '\\' => "\\\\"})}') ORDER BY #{SUBSCRIPTION_ORDER_SQL}" }
+  MATERIALIZED_VIEW_SQL = ->(email : String) { "SELECT #{ChannelVideo::SQL_COLUMNS} FROM channel_videos cv WHERE EXISTS (SELECT subscriptions FROM users u WHERE cv.ucid = ANY (u.subscriptions) AND u.email = E'#{email.gsub({'\'' => "\\'", '\\' => "\\\\"})}') ORDER BY #{SUBSCRIPTION_ORDER_SQL}" }
 
   private def sort_channel_videos_by_published_desc!(videos : Array(ChannelVideo))
     videos.sort_by! { |video| {video.published, video.id} }
@@ -133,7 +133,7 @@ module Invidious::User::Users
 
     PG_DB.query_all(
       <<-SQL,
-        SELECT * FROM channel_videos
+        SELECT #{ChannelVideo::SQL_COLUMNS} FROM channel_videos
         WHERE ucid = ANY($1) AND live_now = true
         ORDER BY published DESC, id DESC
         SQL

@@ -585,7 +585,7 @@ module Invidious::Routes::Feeds
 
         upsert_result = Invidious::Database::ChannelVideos.insert(video, with_premiere_timestamp: true)
         if upsert_result.inserted?
-          NOTIFICATION_CHANNEL.send(VideoNotification.from_video(video))
+          VideoNotification.enqueue(video)
         end
       end
     end

@@ -1,5 +1,3 @@
-HOST_URL = "http://127.0.0.1:3000"
-
 require "../../parsers_helper.cr"
 
 Spectator.describe Invidious::Videos::Storyboard do

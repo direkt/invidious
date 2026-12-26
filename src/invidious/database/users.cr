@@ -12,7 +12,7 @@ module Invidious::Database::Users
     user_array[4] = user_array[4].to_json # User preferences
 
     request = <<-SQL
-      INSERT INTO users
+      INSERT INTO users (#{User::SQL_COLUMNS})
       VALUES (#{arg_array(user_array)})
       SQL
 
@@ -195,7 +195,7 @@ module Invidious::Database::Users
 
   def select(*, email : String) : User?
     request = <<-SQL
-      SELECT * FROM users
+      SELECT #{User::SQL_COLUMNS} FROM users
       WHERE email = $1
       SQL
 
@@ -205,7 +205,7 @@ module Invidious::Database::Users
   # Same as select, but can raise an exception
   def select!(*, email : String) : User
     request = <<-SQL
-      SELECT * FROM users
+      SELECT #{User::SQL_COLUMNS} FROM users
       WHERE email = $1
       SQL
 
@@ -214,7 +214,7 @@ module Invidious::Database::Users
 
   def select(*, token : String) : User?
     request = <<-SQL
-      SELECT * FROM users
+      SELECT #{User::SQL_COLUMNS} FROM users
       WHERE token = $1
       SQL
 

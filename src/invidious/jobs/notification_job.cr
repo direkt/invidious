@@ -9,8 +9,10 @@ struct VideoNotification
     video_id == other.video_id
   end
 
-  def self.from_video(video : ChannelVideo) : self
-    VideoNotification.new(video.id, video.ucid, video.published)
+  def self.enqueue(video : ChannelVideo)
+    return unless CONFIG.jobs.notification.enable
+
+    NOTIFICATION_CHANNEL.send(new(video.id, video.ucid, video.published))
   end
 
   def initialize(@video_id, @channel_id, @published)

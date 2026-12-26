@@ -6,6 +6,19 @@ class Invidious::Database::Migrator
   def initialize(@db : DB::Database)
   end
 
+  # First startup must leave an empty schema on failure so it can be retried.
+  def bootstrap_if_empty
+    @db.transaction do |txn|
+      # Serialize the emptiness check across simultaneously starting replicas.
+      txn.connection.exec("SELECT pg_advisory_xact_lock(hashtext('invidious.bootstrap'))")
+      next false if txn.connection.query_one("SELECT EXISTS (SELECT FROM pg_tables WHERE schemaname = 'public')", as: Bool)
+
+      create_migrations_table(txn.connection)
+      load_migrations.sort_by(&.version).each(&.apply(txn.connection))
+      true
+    end
+  end
+
   def migrate
     versions = load_versions
 
@@ -38,8 +51,8 @@ class Invidious::Database::Migrator
     @db.query_all("SELECT version FROM #{MIGRATIONS_TABLE}", as: Int64)
   end
 
-  private def create_migrations_table
-    @db.exec <<-SQL
+  private def create_migrations_table(db = @db)
+    db.exec <<-SQL
       CREATE TABLE IF NOT EXISTS #{MIGRATIONS_TABLE} (
         id bigserial PRIMARY KEY,
         version bigint NOT NULL

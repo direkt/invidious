@@ -40,7 +40,7 @@ fi
 # Some variables
 #
 
-repo_base_url="https://download.opensuse.org/repositories/devel:/languages:/crystal/"
+repo_base_url="https://download.opensuse.org/repositories/devel:/languages:/crystal"
 repo_end_url="devel:languages:crystal.repo"
 
 apt_gpg_key="/usr/share/keyrings/crystal.gpg"
@@ -77,12 +77,16 @@ install_apt() {
 		crystal postgresql-13 git librsvg2-bin make
 }
 
-install_yum() {
-	repo=$(make_repo_url "$1")
+install_rpm() {
+	repo="${repo_base_url}/${1}"
+	manager=dnf
+	if ! command -v dnf >/dev/null; then
+		manager=yum
+	fi
 
 	echo "Adding Crystal repository"
 
-	cat << END | sudo tee "${yum_repo_file}" > /dev/null
+	sudo tee "${yum_repo_file}" > /dev/null << END || exit 1
 [crystal]
 name=Crystal
 type=rpm-md
@@ -92,7 +96,7 @@ gpgkey=${repo}/repodata/repomd.xml.key
 enabled=1
 END
 
-	sudo yum -y install \
+	sudo "$manager" -y install \
 		openssl-devel libxml2-devel libyaml-devel gmp-devel \
 		readline-devel sqlite-devel \
 		crystal postgresql postgresql-server git librsvg2-tools make
@@ -125,7 +129,7 @@ install_zypper()
 case "$ID" in
 	archlinux) install_pacman;;
 
-	centos) install_dnf "CentOS_${VERSION_ID}";;
+	centos) install_rpm "CentOS_${VERSION_ID%%.*}";;
 
 	debian)
 		case "$VERSION_CODENAME" in
@@ -136,18 +140,17 @@ case "$ID" in
 	;;
 
 	fedora)
-		if [ "$VERSION" == *"Prerelease"* ]; then
-			install_dnf "Fedora_Rawhide"
-		else
-			install_dnf "Fedora_${VERSION}"
-		fi
+		case "$VERSION" in
+			*Prerelease*|*Rawhide*) install_rpm "Fedora_Rawhide";;
+			*) install_rpm "Fedora_${VERSION_ID}";;
+		esac
 	;;
 
 	opensuse-leap) install_zypper "openSUSE_Leap_${VERSION}";;
 
 	opensuse-tumbleweed) install_zypper "openSUSE_Tumbleweed";;
 
-	rhel) install_dnf "RHEL_${VERSION_ID}";;
+	rhel) install_rpm "RHEL_${VERSION_ID%%.*}";;
 
 	ubuntu)
 		# Small workaround for recently released 22.04
@@ -162,7 +165,7 @@ case "$ID" in
 		# Not guaranteed to 100% work
 		case "$ID_LIKE" in
 			archlinux) install_pacman;;
-			centos) install_dnf "CentOS_${VERSION_ID}";;
+			centos) install_rpm "CentOS_${VERSION_ID%%.*}";;
 			debian) install_apt "Debian_${VERSION_ID}";;
 			*)
 				echo "Error: distribution ${CODENAME} is not supported"

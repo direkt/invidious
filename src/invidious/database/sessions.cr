@@ -9,7 +9,7 @@ module Invidious::Database::SessionIDs
 
   def insert(sid : String, email : String, handle_conflicts : Bool = false)
     request = <<-SQL
-      INSERT INTO session_ids
+      INSERT INTO session_ids (#{SessionId::SQL_COLUMNS})
       VALUES ($1, $2, now())
       SQL
 

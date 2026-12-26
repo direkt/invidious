@@ -9,7 +9,7 @@ module Invidious::Database::Nonces
 
   def insert(nonce : String, expire : Time)
     request = <<-SQL
-      INSERT INTO nonces
+      INSERT INTO nonces (#{Nonce::SQL_COLUMNS})
       VALUES ($1, $2)
       ON CONFLICT DO NOTHING
       SQL
@@ -46,7 +46,7 @@ module Invidious::Database::Nonces
 
   def select(nonce : String) : Tuple(String, Time)?
     request = <<-SQL
-      SELECT * FROM nonces
+      SELECT #{Nonce::SQL_COLUMNS} FROM nonces
       WHERE nonce = $1
       SQL
 
