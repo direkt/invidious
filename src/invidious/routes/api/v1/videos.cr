@@ -4,7 +4,6 @@ module Invidious::Routes::API::V1::Videos
   private INTERNET_ARCHIVE_URL              = URI.parse("https://archive.org")
   private CHARS_SAFE                        = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
   private SPONSORBLOCK_API_URL              = URI.parse("https://sponsor.ajay.app")
-  private SPONSORBLOCK_CATEGORIES           = %w[sponsor intro outro interaction selfpromo music_offtopic preview filler]
   private SPONSORBLOCK_CONNECT_TIMEOUT      = 5.seconds
   private SPONSORBLOCK_READ_TIMEOUT         = 10.seconds
   private SPONSORBLOCK_CACHE_TTL            = 10.minutes
@@ -486,7 +485,7 @@ module Invidious::Routes::API::V1::Videos
     end
 
     categories = env.get("preferences").as(Preferences).sponsor_block_categories
-      .select { |category| SPONSORBLOCK_CATEGORIES.includes?(category) }
+      .select { |category| Preferences::SPONSORBLOCK_CATEGORIES.includes?(category) }
     return "[]" if categories.empty?
 
     # `refresh=1` skips the cached copy, e.g. right after submitting a segment.

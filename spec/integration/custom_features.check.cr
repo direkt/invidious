@@ -1,6 +1,7 @@
 # Run explicitly against a disposable pgvector database named invidious_review:
 # INVIDIOUS_TEST_DATABASE_URL=postgres://.../invidious_review crystal spec spec/integration/custom_features.check.cr
 require "digest/md5"
+require "compress/zip"
 # Match the server's DB drivers. Crystal 1.17 cannot narrow nested DB::ResultSet loops with pg alone.
 require "sqlite3"
 require "../parsers_helper"
@@ -14,17 +15,26 @@ require "../../src/invidious/search/query"
 require "../../src/invidious/search/processors"
 require "../../src/invidious/database/base"
 require "../../src/invidious/database/channels"
+require "../../src/invidious/database/statistics"
 require "../../src/invidious/database/users"
 require "../../src/invidious/database/playlists"
 require "../../src/invidious/user/imports"
 
 module Invidious::User::Import
+  module YoutubeAPI
+    def self.resolve_url(url)
+      raise "Unexpected external lookup"
+    end
+  end
+
   def self.get_batch_channels(channels)
+    raise "Duplicate channel lookup" unless channels == channels.uniq
     channels
   end
 
   def self.get_video(id, refresh = true) : Video
-    raise "Import tests must not contact YouTube"
+    info = id == "blocked" ? {reason: "Unavailable"}.to_json : {title: refresh ? "fresh" : "cached"}.to_json
+    Video.new({id: id, info: JSON.parse(info).as_h, updated: Time.utc})
   end
 end
 
@@ -71,6 +81,82 @@ end
 Spectator.describe "Custom database features" do
   before_each do
     reset_review_database
+  end
+
+  it "distinguishes feed changes from metadata and preserves optional premiere and duration fields" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    videos = Invidious::Database::ChannelVideos
+    now = Time.unix(1_750_000_000)
+    item = ChannelVideo.new({id: "clip", title: "Clip", published: now, updated: now, ucid: "channel-a", author: "Author",
+                             length_seconds: 350, live_now: false, premiere_timestamp: now, views: 5_i64, is_short: false})
+    expect(videos.insert(item).inserted?).to be_true
+    item.premiere_timestamp = nil
+    item.length_seconds = 0
+    expect(videos.insert(item).unchanged?).to be_true
+    item.views = 6_i64
+    expect(videos.insert(item).metadata_updated?).to be_true
+    expect(videos.select(["clip"]).first.premiere_timestamp).to eq(now)
+    expect(videos.insert(item, with_premiere_timestamp: true).feed_updated?).to be_true
+    item.is_short = true
+    expect(videos.insert(item).feed_updated?).to be_true
+    item.is_short = false
+    expect(videos.insert(item).unchanged?).to be_true
+    stored = videos.select(["clip"]).first
+    expect(stored.is_short).to be_true
+    expect(stored.premiere_timestamp).to be_nil
+    expect(stored.length_seconds).to eq(350)
+  end
+
+  it "preserves import order and skips unavailable videos for CSV and JSON playlists" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user
+    importer = Invidious::User::Import
+    importer.parse_playlist_export_csv(user, "CSV", "Video Id\nfirst\nblocked\nlast")
+    importer.from_invidious(user, %({"playlists":[{"title":"JSON","description":"","privacy":"Private","videos":["first","blocked","last"]}]}))
+    playlists = Invidious::Database::Playlists.select_like_iv(user.email)
+    expect(playlists.map(&.title).sort!).to eq(["CSV", "JSON"])
+    playlists.each do |playlist|
+      videos = Invidious::Database::PlaylistVideos.select(playlist.id, playlist.index, 0)
+      expect(videos.map(&.id)).to eq(["first", "last"])
+      expect(videos.map(&.title)).to eq(playlist.title == "CSV" ? ["fresh", "fresh"] : ["cached", "cached"])
+      expect(playlist.video_count).to eq(2)
+      expect(videos.map(&.index)).to eq(playlist.index)
+    end
+  end
+
+  it "deduplicates imported subscriptions before channel lookup across account formats" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user
+    users = Invidious::Database::Users
+    users.insert(user)
+    importer = Invidious::User::Import
+    id = "UC" + "a" * 22
+    importer.from_invidious(user, {subscriptions: [id, id]}.to_json)
+    expect(users.select(email: user.email).not_nil!.subscriptions).to eq(user.subscriptions + [id])
+    id = "UC" + "b" * 22
+    importer.from_freetube(user, {subscriptions: [{id: id}, {id: id}]}.to_json)
+    expect(users.select(email: user.email).not_nil!.subscriptions).to eq(user.subscriptions + [id])
+    id = "UC" + "c" * 22
+    channel = {url: "https://www.youtube.com/channel/#{id}"}
+    importer.from_newpipe_subs(user, {subscriptions: [channel, channel]}.to_json)
+    expect(users.select(email: user.email).not_nil!.subscriptions).to eq(user.subscriptions + [id])
+    id = "UC" + "d" * 22
+    expect(importer.from_youtube(user, "Channel ID\n#{id}\n#{id}", "subscriptions.csv", "text/csv")).to be_true
+    expect(users.select(email: user.email).not_nil!.subscriptions).to eq(user.subscriptions + [id])
+
+    archive = IO::Memory.new
+    File.tempfile("subscriptions", ".db") do |file|
+      DB.open("sqlite3://" + file.path) do |db|
+        db.exec("CREATE TABLE streams (url text)")
+        db.exec("CREATE TABLE subscriptions (url text)")
+        2.times { db.exec("INSERT INTO subscriptions VALUES ('https://www.youtube.com/channel/sqlite')") }
+      end
+      Compress::Zip::Writer.open(archive) { |zip| zip.add("newpipe.db", File.read(file.path)) }
+    ensure
+      file.delete
+    end
+    expect(importer.from_newpipe(user, archive.to_s)).to be_true
+    expect(users.select(email: user.email).not_nil!.subscriptions).to eq(user.subscriptions + ["sqlite"])
   end
 
   it "inspects columns on the supplied connection, including transaction-local tables" do
@@ -704,7 +790,40 @@ class Invidious::Jobs::SubscribeToFeedsJob
   end
 end
 
+class Invidious::Jobs::PullPopularVideosJob
+  include ReviewSingleCycle
+end
+
+class Invidious::Jobs::StatisticsRefreshJob
+  include ReviewSingleCycle
+end
+
+class Invidious::Jobs::RefreshRecentViewsJob
+  include ReviewSingleCycle
+
+  def get_video(id, refresh)
+    Video.new({id: id, updated: Time.utc, info: JSON.parse(%({"views":123})).as_h})
+  end
+end
+
 Spectator.describe "Background refresh workers" do
+  it "refreshes statistics, recent views and popular videos using configured job inputs" do
+    reset_review_database
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    Invidious::Database::Users.insert(review_user)
+    PG_DB.exec("INSERT INTO channel_videos VALUES ('popular','Clip',now(),now(),'channel-a','Creator',600,false,NULL,0,false)")
+    software = {"name" => "test", "version" => "1", "branch" => "local"}
+    expect { Invidious::Jobs::StatisticsRefreshJob.new(software).begin }.to raise_error(ReviewCycleDone)
+    stats = Invidious::Jobs::StatisticsRefreshJob::STATISTICS
+    expect(stats["software"]).to eq(software)
+    expect(stats.dig("usage", "users", "total")).to eq(1_i64)
+    expect { Invidious::Jobs::RefreshRecentViewsJob.new(batch_size: 1).begin }.to raise_error(ReviewCycleDone)
+    expect { Invidious::Jobs::PullPopularVideosJob.new.begin }.to raise_error(ReviewCycleDone)
+    popular = Invidious::Jobs::PullPopularVideosJob::POPULAR_VIDEOS.get
+    expect(popular.map(&.id)).to eq(["popular"])
+    expect(popular.first.views).to eq(123_i64)
+  end
+
   it "processes more than one slot of channels, subscriptions and user feeds" do
     reset_review_database
     Invidious::Database::Migrator.new(PG_DB).migrate
@@ -723,7 +842,7 @@ Spectator.describe "Background refresh workers" do
       end
       subscriptions = Invidious::Jobs::SubscribeToFeedsJob.new(PG_DB, HMAC_KEY)
       expect { subscriptions.begin }.to raise_error(ReviewCycleDone)
-      expect { Invidious::Jobs::RefreshChannelsJob.new(PG_DB).begin }.to raise_error(ReviewCycleDone)
+      expect { Invidious::Jobs::RefreshChannelsJob.new.begin }.to raise_error(ReviewCycleDone)
       expect { Invidious::Jobs::RefreshFeedsJob.new(PG_DB).begin }.to raise_error(ReviewCycleDone)
       # Each cycle can still have its final worker running at the sleep boundary.
       deadline = Time.monotonic + 5.seconds

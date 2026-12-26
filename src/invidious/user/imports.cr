@@ -4,6 +4,12 @@ struct Invidious::User
   module Import
     extend self
 
+    private def save_subscriptions(user : User)
+      # User is a struct. Keep the resolved subscriptions on the caller's array.
+      user.subscriptions.replace(get_batch_channels(user.subscriptions.uniq!))
+      Invidious::Database::Users.update_subscriptions(user)
+    end
+
     # Parse a youtube CSV subscription file
     def parse_subscription_export_csv(csv_content : String)
       rows = CSV.new(csv_content.strip('\n'), headers: true)
@@ -62,20 +68,7 @@ struct Invidious::User
         # Only an error was extracted (e.g. during a YouTube block): nothing to save
         next if video.error_only?
 
-        playlist_video = PlaylistVideo.new({
-          title:          video.title,
-          id:             video.id,
-          author:         video.author,
-          ucid:           video.ucid,
-          length_seconds: video.length_seconds,
-          published:      video.published,
-          plid:           playlist.id,
-          live_now:       video.live_now,
-          index:          Random::Secure.rand(0_i64..Int64::MAX),
-        })
-
-        Invidious::Database::PlaylistVideos.insert(playlist_video)
-        Invidious::Database::Playlists.update_video_added(playlist.id, playlist_video.index)
+        Invidious::Playlists::Playlists.add_video(playlist.id, video)
       end
 
       return playlist
@@ -91,10 +84,7 @@ struct Invidious::User
 
       if data["subscriptions"]?
         user.subscriptions += data["subscriptions"].as_a.map(&.as_s)
-        user.subscriptions.uniq!
-        user.subscriptions = get_batch_channels(user.subscriptions)
-
-        Invidious::Database::Users.update_subscriptions(user)
+        save_subscriptions(user)
       end
 
       if data["watch_history"]?
@@ -186,20 +176,7 @@ struct Invidious::User
             # Only an error was extracted (e.g. during a YouTube block): nothing to save
             next if video.error_only?
 
-            playlist_video = PlaylistVideo.new({
-              title:          video.title,
-              id:             video.id,
-              author:         video.author,
-              ucid:           video.ucid,
-              length_seconds: video.length_seconds,
-              published:      video.published,
-              plid:           playlist.id,
-              live_now:       video.live_now,
-              index:          Random::Secure.rand(0_i64..Int64::MAX),
-            })
-
-            Invidious::Database::PlaylistVideos.insert(playlist_video)
-            Invidious::Database::Playlists.update_video_added(playlist.id, playlist_video.index)
+            Invidious::Playlists::Playlists.add_video(playlist.id, video)
           end
         end
       end
@@ -244,10 +221,7 @@ struct Invidious::User
         return false
       end
 
-      user.subscriptions.uniq!
-      user.subscriptions = get_batch_channels(user.subscriptions)
-
-      Invidious::Database::Users.update_subscriptions(user)
+      save_subscriptions(user)
       return true
     end
 
@@ -303,10 +277,7 @@ struct Invidious::User
       end
 
       user.subscriptions += subs
-      user.subscriptions.uniq!
-      user.subscriptions = get_batch_channels(user.subscriptions)
-
-      Invidious::Database::Users.update_subscriptions(user)
+      save_subscriptions(user)
     end
 
     # -------------------
@@ -328,10 +299,7 @@ struct Invidious::User
         nil
       end
 
-      user.subscriptions.uniq!
-      user.subscriptions = get_batch_channels(user.subscriptions)
-
-      Invidious::Database::Users.update_subscriptions(user)
+      save_subscriptions(user)
     end
 
     def from_newpipe(user : User, body : String) : Bool
@@ -360,10 +328,7 @@ struct Invidious::User
                 user.subscriptions += db.query_all("SELECT url FROM subscriptions", as: String)
                   .map(&.lchop("https://www.youtube.com/channel/"))
 
-                user.subscriptions.uniq!
-                user.subscriptions = get_batch_channels(user.subscriptions)
-
-                Invidious::Database::Users.update_subscriptions(user)
+                save_subscriptions(user)
               end
             end
           ensure

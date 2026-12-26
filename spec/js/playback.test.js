@@ -30,6 +30,11 @@ function page(data) {
         },
     };
     context.window = context;
+    const mocks = context.helpers;
+    delete context.helpers;
+    Object.assign(context, {NodeList: class {}, HTMLDetailsElement: class {}});
+    vm.runInNewContext(script('_helpers.js'), context);
+    Object.assign(context.helpers, mocks);
     return {context, listener, requests, elements, storage};
 }
 
@@ -94,7 +99,11 @@ function playback({sabr = false, query = '', projection, save = true, track = fa
         currentTime: value => value === undefined ? video.currentTime : (video.currentTime = value),
         played: () => video.played,
     };
-    context.videojs = Object.assign(() => player, {getComponent: noop, extend: noop, registerComponent: noop});
+    const components = {};
+    context.videojs = Object.assign(() => player, {
+        getComponent: noop, extend: (_, component) => component,
+        registerComponent: (key, component) => { components[key] = component; },
+    });
     const template = read('src/invidious/views/components/player.ecr');
     for (const [, file] of template.matchAll(/src="\/js\/(player|sabr_page_player|player_progress)\.js/g)) {
         if (file === (sabr ? 'player' : 'sabr_page_player')) continue;
@@ -106,7 +115,7 @@ function playback({sabr = false, query = '', projection, save = true, track = fa
         video.played = {length: 1, start: () => 0, end: () => played};
         events.dispatchEvent(new Event('timeupdate'));
     }
-    return {...fixture, video, projections, tick};
+    return {...fixture, video, projections, tick, components};
 }
 
 test('VR starts once with the source projection', () => {
@@ -161,11 +170,6 @@ test('live SABR videos do not record or save progress', () => {
 
 function navigation(file, data) {
     const {context, elements, listener, requests} = page(data);
-    const {xhr} = context.helpers;
-    delete context.helpers;
-    Object.assign(context, {NodeList: class {}, HTMLDetailsElement: class {}});
-    vm.runInNewContext(script('_helpers.js'), context);
-    context.helpers.xhr = xhr;
     context.video_data = data;
     context.player = {on: context.addEventListener};
     context.spinnerHTMLwithHR = '';
@@ -230,4 +234,129 @@ test('SABR media keys follow keyboard playback and seek limits on the current pl
         press(key);
         assert.equal(video.currentTime, expected, key);
     }
+});
+
+test('classic fill toggle persists the applied mode and can be turned off', () => {
+    const {components, storage} = playback();
+    const classes = new Set();
+    const player_ = {getChild() {}, hasClass: key => classes.has(key),
+        addClass: key => classes.add(key), removeClass: key => classes.delete(key)};
+    for (const expected of [true, false]) {
+        components.fillToggle.handleClick.call({player_, updateState: value => assert.equal(value, expected)});
+        assert.equal(storage.video_fill_mode, expected);
+        assert.equal(classes.has('vjs-video-fill'), expected);
+    }
+});
+
+function element() {
+    return {
+        children: [], style: {}, innerHTML: '',
+        appendChild(node) { this.children.push(node); node.parentNode = this; },
+        removeChild(node) { this.children.splice(this.children.indexOf(node), 1); },
+        get lastElementChild() { return this.children.at(-1); },
+        getAttribute(key) { return this[key]; },
+        setAttribute(key, value) { this[key] = value; },
+        addEventListener() {},
+    };
+}
+
+test('saved cards escape titles and authors and show full or remaining duration', () => {
+    for (const [file, id, duration] of [['continue_watching', 'continue-watching', '59:03 left'],
+        ['watch_later', 'watch-later-list', '1:01:03']]) {
+        const {context, elements, storage} = page({});
+        const list = elements[id] = element();
+        context.document.createElement = element;
+        context.document.querySelectorAll = () => [];
+        context.document.addEventListener = () => {};
+        storage[file] = [{id: 'video', title: '<A & B>', author: '"Author"', duration: 3663.9, position: 120}];
+        vm.runInNewContext(script(file + '.js'), context);
+        const html = list.children.find(child => child.className === 'pure-g').children[0].innerHTML;
+        assert.ok(html.includes('&lt;A &amp; B&gt;'));
+        assert.ok(html.includes('&quot;Author&quot;'));
+        assert.ok(html.includes('class="length">' + duration + '</p>'));
+    }
+});
+
+for (const community of [true, false]) {
+    test((community ? 'community' : 'post') + ' replies preserve translated controls, pagination and fallback', () => {
+        const data = {base_url: '/api/v1/post/id/comments', ucid: 'channel',
+            preferences: {locale: 'fr', thin_mode: true}, hide_replies_text: 'Cacher', show_replies_text: 'Montrer'};
+        const {context, requests, elements} = page(data);
+        elements.community_data = elements.video_data;
+        context.document.createElement = element;
+        vm.runInNewContext(script(community ? 'community.js' : 'comments.js'), context);
+        const outer = element(), body = element(), button = element();
+        body.innerHTML = 'fallback';
+        body.appendChild(element());
+        body.lastElementChild.appendChild(button);
+        button.setAttribute('data-continuation', 'token');
+        const load = more => {
+            context.get_youtube_replies(button, more, true);
+            const [, url, , callbacks] = requests.shift();
+            const base = community ? '/api/v1/channels/comments/channel' : data.base_url;
+            const action = community ? '' : '&ucid=channel&action=action_get_comment_replies';
+            assert.equal(url, base + '?format=html&hl=fr&thin_mode=true&continuation=token' + action);
+            return callbacks;
+        };
+        load(false).onNon200();
+        assert.equal(body.innerHTML, 'fallback');
+        load(false).on200({contentHtml: 'first'});
+        const anchor = body.children[0].children[0];
+        assert.equal(anchor.textContent, 'Cacher');
+        assert.equal(body.children[1].innerHTML, 'first');
+        for (const display of ['none', '']) {
+            anchor.onclick({target: anchor});
+            assert.equal(body.children[1].style.display, display);
+            assert.equal(community ? anchor.innerHTML : anchor.textContent, display ? 'Montrer' : 'Cacher');
+        }
+        outer.innerHTML = 'first';
+        outer.appendChild(element());
+        outer.lastElementChild.appendChild(body);
+        let appended;
+        outer.insertAdjacentHTML = (...args) => { appended = args; };
+        load(true).on200({contentHtml: 'more'});
+        if (community) assert.equal(outer.innerHTML, 'firstmore');
+        else assert.deepEqual(appended, ['beforeend', 'more']);
+    });
+}
+
+test('SABR retries post the updated playback cookie with the same headers and cancellation signal', async () => {
+    let request;
+    const requests = [];
+    const context = {
+        URL, Headers, AbortController,
+        shaka: {
+            net: {NetworkingEngine: {registerScheme: (_, handler) => { request = handler; }}},
+            util: {
+                AbortableOperation: class { constructor(promise) { this.promise = promise; } },
+                Error: Object.assign(class extends Error {}, {Severity: {}, Category: {}, Code: {}}),
+            },
+        },
+        googlevideo: {
+            utils: {EventEmitterLike: class {}, base64ToU8: () => new Uint8Array()},
+            protos: {
+                UMPPartId: {NEXT_REQUEST_POLICY: 1},
+                NextRequestPolicy: {decode: () => ({playbackCookie: 7})},
+                VideoPlaybackAbrRequest: {encode: data => ({finish: () => Uint8Array.of(data.streamerContext.playbackCookie)})},
+            },
+            ump: {UmpReader: class {
+                constructor({onPart}) { this.onPart = onPart; }
+                feed(data) { this.onPart(1, {chunks: [data]}); }
+            }},
+        },
+        SABRHelpers: {fetchWithProxy: (url, options) => {
+            requests.push(options);
+            return requests.length === 1 ? new Response(Uint8Array.of(1)) : new Response(null, {status: 403});
+        }},
+    };
+    context.window = context;
+    vm.runInNewContext(script('sabr_scheme_plugin.js'), context);
+    const player = {isAudioOnly: () => true, getVariantTracks: () => [], getStats: () => ({}), getPlaybackRate: () => 1};
+    context.setupSabrScheme({url: 'https://test/video', clientInfo: {}}, () => player, null, () => 320, () => 240);
+    const uri = 'sabr:audio?formatId=140&init';
+    await assert.rejects(request(uri, {uris: [uri], retryParameters: {}}, 1, null, () => {}).promise, context.shaka.util.Error);
+    assert.deepEqual(requests.map(r => r.body[0]), [0, 7]);
+    assert.equal(requests[1].method, 'POST');
+    assert.equal(requests[1].signal, requests[0].signal);
+    assert.deepEqual([...requests[1].headers], [...requests[0].headers]);
 });

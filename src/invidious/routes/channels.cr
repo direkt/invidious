@@ -7,10 +7,6 @@ module Invidious::Routes::Channels
     return env.redirect "/channel/#{URI.encode_www_form(ucid)}"
   end
 
-  def self.home(env)
-    self.videos(env)
-  end
-
   def self.videos(env)
     data = self.fetch_basic_information(env)
     return data if !data.is_a?(Tuple)

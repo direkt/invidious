@@ -58,25 +58,8 @@ module Invidious::Routes::Embed
     # or `playlist=VIDEO_ID,VIDEO_ID`
     case id
     when "videoseries"
-      if plid
-        begin
-          playlist = Invidious::Playlists::Playlists.get_playlist(plid)
-          offset = env.params.query["index"]?.try &.to_i? || 0
-          videos = Invidious::Playlists::Playlists.get_playlist_videos(playlist, offset: offset)
-          if videos.empty?
-            url = "/playlist?list=#{plid}"
-            raise NotFoundException.new(I18n.translate(locale, "error_video_not_in_playlist", url))
-          end
-
-          first_playlist_video = videos[0].as(PlaylistVideo)
-        rescue ex : NotFoundException
-          return Errors.error_template(404, ex)
-        rescue ex
-          return Errors.error_template(500, ex)
-        end
-
-        url = "/embed/#{first_playlist_video.id}"
-      elsif video_series
+      return self.redirect(env) if plid
+      if video_series
         url = "/embed/#{video_series.shift}"
         env.params.query["playlist"] = video_series.join(",")
       else
@@ -198,17 +181,7 @@ module Invidious::Routes::Embed
       end
     end
 
-    captions = video.captions
-
-    preferred_captions = captions.select do |caption|
-      params.preferred_captions.includes?(caption.name) ||
-        params.preferred_captions.includes?(caption.language_code.split("-")[0])
-    end
-    preferred_captions.sort_by! do |caption|
-      (params.preferred_captions.index(caption.name) ||
-        params.preferred_captions.index(caption.language_code.split("-")[0])).not_nil!
-    end
-    captions = captions - preferred_captions
+    preferred_captions, captions = Invidious::Videos::Captions.prioritize(video.captions, params.preferred_captions)
 
     aspect_ratio = nil
 

@@ -359,20 +359,7 @@ module Invidious::Routes::Playlists
         end
       end
 
-      playlist_video = PlaylistVideo.new({
-        title:          video.title,
-        id:             video.id,
-        author:         video.author,
-        ucid:           video.ucid,
-        length_seconds: video.length_seconds,
-        published:      video.published,
-        plid:           playlist_id,
-        live_now:       video.live_now,
-        index:          Random::Secure.rand(0_i64..Int64::MAX),
-      })
-
-      Invidious::Database::PlaylistVideos.insert(playlist_video)
-      Invidious::Database::Playlists.update_video_added(playlist_id, playlist_video.index)
+      Invidious::Playlists::Playlists.add_video(playlist_id, video)
     when "remove_video"
       index = env.params.query["set_video_id"].to_i64?
       if index.nil? || !playlist.index.includes? index

@@ -598,16 +598,7 @@
         throw e;
       }
 
-      currentState.requestInit = {
-        body: body,
-        method: 'POST',
-        headers: {
-          'content-type': 'application/x-protobuf',
-          'accept-encoding': 'identity',
-          'accept': 'application/vnd.yt-ump'
-        },
-        signal: currentState.abortController.signal
-      };
+      currentState.requestInit.body = body;
       currentState.abortStatus.timedOut = false;
       currentState.abortStatus.finished = false;
       return doRequest(operationInputs, currentState);

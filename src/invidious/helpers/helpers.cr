@@ -70,6 +70,13 @@ module Invidious::Helpers
     Invidious::Database::Annotations.insert(id, annotations) if has_legacy_annotations
   end
 
+  private def write_notification(output, id, response)
+    output.puts "id: #{id}"
+    output.puts "data: #{response.to_json}"
+    output.puts
+    output.flush
+  end
+
   def create_notification_stream(env, topics, connection_channel)
     connection = ::Channel(PQ::Notification).new(8)
     connection_channel.send({true, connection})
@@ -92,11 +99,7 @@ module Invidious::Helpers
             video.published = published
             response = JSON.parse(video.to_json(locale, nil))
 
-            env.response.puts "id: #{id}"
-            env.response.puts "data: #{response.to_json}"
-            env.response.puts
-            env.response.flush
-
+            write_notification(env.response, id, response)
             id += 1
 
             sleep 1.minute
@@ -118,11 +121,7 @@ module Invidious::Helpers
               Invidious::Database::ChannelVideos.select_notfications(topic, since_unix).each do |video|
                 response = JSON.parse(video.to_json(locale))
 
-                env.response.puts "id: #{id}"
-                env.response.puts "data: #{response.to_json}"
-                env.response.puts
-                env.response.flush
-
+                write_notification(env.response, id, response)
                 id += 1
               end
             end
@@ -150,11 +149,7 @@ module Invidious::Helpers
           video.published = Time.unix(published)
           response = JSON.parse(video.to_json(locale, nil))
 
-          env.response.puts "id: #{id}"
-          env.response.puts "data: #{response.to_json}"
-          env.response.puts
-          env.response.flush
-
+          write_notification(env.response, id, response)
           id += 1
         end
       rescue

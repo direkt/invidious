@@ -19,10 +19,8 @@ module Invidious::Routes::PreferencesRoute
     sponsor_block = env.params.body["sponsor_block"]? == "on"
     sponsor_block_auto_skip = env.params.body["sponsor_block_auto_skip"]? == "on"
 
-    sponsor_block_categories = [] of String
-    {"sponsor", "intro", "outro", "interaction", "selfpromo", "music_offtopic", "preview", "filler"}.each do |category|
-      checked = env.params.body["sponsor_block_categories[#{category}]"]?.try &.as(String)
-      sponsor_block_categories << category if checked == "on"
+    sponsor_block_categories = Preferences::SPONSORBLOCK_CATEGORIES.select do |category|
+      env.params.body["sponsor_block_categories[#{category}]"]? == "on"
     end
 
     preload = env.params.body["preload"]? == "on"
@@ -202,26 +200,11 @@ module Invidious::Routes::PreferencesRoute
         end
         CONFIG.default_user_preferences.feed_menu = admin_feed_menu
 
-        popular_enabled = env.params.body["popular_enabled"]?.try &.as(String)
-        popular_enabled ||= "off"
-        CONFIG.popular_enabled = popular_enabled == "on"
-
-        captcha_enabled = env.params.body["captcha_enabled"]?.try &.as(String)
-        captcha_enabled ||= "off"
-        CONFIG.captcha_enabled = captcha_enabled == "on"
-
-        login_enabled = env.params.body["login_enabled"]?.try &.as(String)
-        login_enabled ||= "off"
-        CONFIG.login_enabled = login_enabled == "on"
-
-        registration_enabled = env.params.body["registration_enabled"]?.try &.as(String)
-        registration_enabled ||= "off"
-        CONFIG.registration_enabled = registration_enabled == "on"
-
-        statistics_enabled = env.params.body["statistics_enabled"]?.try &.as(String)
-        statistics_enabled ||= "off"
-        CONFIG.statistics_enabled = statistics_enabled == "on"
-
+        CONFIG.popular_enabled = env.params.body["popular_enabled"]? == "on"
+        CONFIG.captcha_enabled = env.params.body["captcha_enabled"]? == "on"
+        CONFIG.login_enabled = env.params.body["login_enabled"]? == "on"
+        CONFIG.registration_enabled = env.params.body["registration_enabled"]? == "on"
+        CONFIG.statistics_enabled = env.params.body["statistics_enabled"]? == "on"
         CONFIG.modified_source_code_url = env.params.body["modified_source_code_url"]?.presence
 
         File.write("config/config.yml", CONFIG.to_yaml)

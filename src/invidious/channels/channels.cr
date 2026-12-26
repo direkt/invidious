@@ -184,34 +184,31 @@ module Invidious::Channels::Channels
         end
 
         LOGGER.info("get_channel: RSS failed for #{id} (#{ex.message}), trying InnerTube API")
-        about = Invidious::Channels::About.get_about_info(id)
-        channel = InvidiousChannel.new({
-          id:         id,
-          author:     about.author,
-          updated:    Time.utc,
-          deleted:    false,
-          subscribed: nil,
-        })
-        Invidious::Database::Channels.insert(channel, update_on_conflict: true)
+        channel = store_channel_from_about(id)
       rescue ex : Exception
         if channel
           raise ex
         end
 
         LOGGER.warn("get_channel: fetch failed for #{id}, trying InnerTube API (#{ex.class})")
-        about = Invidious::Channels::About.get_about_info(id)
-        channel = InvidiousChannel.new({
-          id:         id,
-          author:     about.author,
-          updated:    Time.utc,
-          deleted:    false,
-          subscribed: nil,
-        })
-        Invidious::Database::Channels.insert(channel, update_on_conflict: true)
+        channel = store_channel_from_about(id)
       end
     end
 
     return channel.not_nil!
+  end
+
+  private def store_channel_from_about(id)
+    about = Invidious::Channels::About.get_about_info(id)
+    channel = InvidiousChannel.new({
+      id:         id,
+      author:     about.author,
+      updated:    Time.utc,
+      deleted:    false,
+      subscribed: nil,
+    })
+    Invidious::Database::Channels.insert(channel, update_on_conflict: true)
+    channel
   end
 
   private def insert_channel_video(video : SearchVideo, *, is_short : Bool = false, with_premiere_timestamp : Bool = true)

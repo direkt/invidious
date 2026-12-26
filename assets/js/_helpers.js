@@ -40,6 +40,65 @@ if (!window.hasOwnProperty('HTMLDetailsElement') && !window.hasOwnProperty('mock
 }
 
 window.helpers = window.helpers || {
+    formatLength: function (seconds) {
+        seconds = Math.max(0, Math.floor(seconds));
+        var h = Math.floor(seconds / 3600);
+        var m = Math.floor((seconds % 3600) / 60);
+        var s = seconds % 60;
+        var pad = function (n) { return n < 10 ? '0' + n : '' + n; };
+        return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : m + ':' + pad(s);
+    },
+
+    escapeHTML: function (str) {
+        return String(str)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    },
+
+    commentSpinner: '<h3 style="text-align:center"><div class="loading"><i class="icon ion-ios-refresh"></i></div></h3>',
+
+    loadReplies: function (url, target, data, hideReplies, appendMore) {
+        var body = target.parentNode.parentNode;
+        var fallback = body.innerHTML;
+        body.innerHTML = helpers.commentSpinner;
+
+        helpers.xhr('GET', url, {}, {
+            on200: function (response) {
+                if (appendMore) {
+                    body = body.parentNode.parentNode;
+                    body.removeChild(body.lastElementChild);
+                    appendMore(body, response.contentHtml);
+                } else {
+                    body.removeChild(body.lastElementChild);
+
+                    var p = document.createElement('p');
+                    var a = document.createElement('a');
+                    p.appendChild(a);
+
+                    a.href = 'javascript:void(0)';
+                    a.onclick = hideReplies;
+                    a.setAttribute('data-sub-text', data.hide_replies_text);
+                    a.setAttribute('data-inner-text', data.show_replies_text);
+                    a.textContent = data.hide_replies_text;
+
+                    var div = document.createElement('div');
+                    div.innerHTML = response.contentHtml;
+
+                    body.appendChild(p);
+                    body.appendChild(div);
+                }
+            },
+            onNon200: function (xhr) {
+                body.innerHTML = fallback;
+            },
+            onTimeout: function (xhr) {
+                console.warn('Pulling comments failed');
+                body.innerHTML = fallback;
+            }
+        });
+    },
+
     addPlaybackParams: function (url, video_data) {
         if (video_data.params.autoplay || video_data.params.continue_autoplay)
             url.searchParams.set('autoplay', '1');

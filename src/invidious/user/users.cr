@@ -93,10 +93,6 @@ module Invidious::User::Users
     return user, sid
   end
 
-  def get_for_you_feed(user, max_results = 40, page = 1, expose_debug = false, force_refresh = false, feed_mode = "balanced", generation : String? = nil)
-    Invidious::Recommendations.get_feed(user, max_results, page, expose_debug, force_refresh, feed_mode, generation)
-  end
-
   # Anchor pagination to the last upload so marking a video watched
   # between requests never shifts an unseen video past the next page.
   def get_must_watch_feed(user : Invidious::User, channels : Array(String), limit : Int32, show_all : Bool, cursor : String?)

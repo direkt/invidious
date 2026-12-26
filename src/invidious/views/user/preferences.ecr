@@ -144,21 +144,10 @@
             <div class="pure-control-group">
                 <label for="sponsor_block_categories_sponsor"><%= I18n.translate(locale, "preferences_sponsor_block_categories_label") %></label>
 
-                <% sponsor_block_categories = [
-                    {"value" => "sponsor", "label" => I18n.translate(locale, "preferences_sponsor_block_category_sponsor_label")},
-                    {"value" => "intro", "label" => I18n.translate(locale, "preferences_sponsor_block_category_intro_label")},
-                    {"value" => "outro", "label" => I18n.translate(locale, "preferences_sponsor_block_category_outro_label")},
-                    {"value" => "interaction", "label" => I18n.translate(locale, "preferences_sponsor_block_category_interaction_label")},
-                    {"value" => "selfpromo", "label" => I18n.translate(locale, "preferences_sponsor_block_category_selfpromo_label")},
-                    {"value" => "music_offtopic", "label" => I18n.translate(locale, "preferences_sponsor_block_category_music_offtopic_label")},
-                    {"value" => "preview", "label" => I18n.translate(locale, "preferences_sponsor_block_category_preview_label")},
-                    {"value" => "filler", "label" => I18n.translate(locale, "preferences_sponsor_block_category_filler_label")},
-                ] of Hash(String, String) %>
-
-                <% sponsor_block_categories.each do |sponsor_block_category| %>
-                    <label style="margin-right: 1rem" for="sponsor_block_categories_<%= sponsor_block_category["value"] %>">
-                        <input name="sponsor_block_categories[<%= sponsor_block_category["value"] %>]" id="sponsor_block_categories_<%= sponsor_block_category["value"] %>" type="checkbox" <% if preferences.sponsor_block_categories.includes?(sponsor_block_category["value"]) %>checked<% end %>>
-                        <%= sponsor_block_category["label"] %>
+                <% Preferences::SPONSORBLOCK_CATEGORIES.each do |category| %>
+                    <label style="margin-right: 1rem" for="sponsor_block_categories_<%= category %>">
+                        <input name="sponsor_block_categories[<%= category %>]" id="sponsor_block_categories_<%= category %>" type="checkbox" <% if preferences.sponsor_block_categories.includes?(category) %>checked<% end %>>
+                        <%= I18n.translate(locale, "preferences_sponsor_block_category_#{category}_label") %>
                     </label>
                 <% end %>
             </div>

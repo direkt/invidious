@@ -100,22 +100,6 @@
     var removeLabel = listContainer.getAttribute('data-remove-label') || 'Remove';
     var clearLabel = listContainer.getAttribute('data-clear-label') || 'Clear all';
 
-    function formatLength(seconds) {
-        seconds = Math.max(0, Math.floor(seconds));
-        var h = Math.floor(seconds / 3600);
-        var m = Math.floor((seconds % 3600) / 60);
-        var s = seconds % 60;
-        var pad = function (n) { return n < 10 ? '0' + n : '' + n; };
-        return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : m + ':' + pad(s);
-    }
-
-    function escapeHTML(str) {
-        return String(str)
-            .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
-
     function render() {
         listContainer.innerHTML = '';
         var entries = read();
@@ -143,8 +127,8 @@
         entries.forEach(function (entry) {
             var authorHref = entry.ucid ? '/channel/' + encodeURIComponent(entry.ucid) : null;
             var authorMarkup = authorHref
-                ? '<a href="' + authorHref + '"><p class="channel-name" dir="auto">' + escapeHTML(entry.author) + '</p></a>'
-                : '<p class="channel-name" dir="auto">' + escapeHTML(entry.author) + '</p>';
+                ? '<a href="' + authorHref + '"><p class="channel-name" dir="auto">' + helpers.escapeHTML(entry.author) + '</p></a>'
+                : '<p class="channel-name" dir="auto">' + helpers.escapeHTML(entry.author) + '</p>';
             var col = document.createElement('div');
             col.className = 'pure-u-1 pure-u-md-1-4';
             col.innerHTML =
@@ -156,15 +140,15 @@
                         '<div class="top-left-overlay">' +
                             '<button type="button" class="pure-button pure-button-secondary low-profile" ' +
                                     'data-watch-later-remove="' + encodeURIComponent(entry.id) + '" ' +
-                                    'title="' + escapeHTML(removeLabel) + '">' +
+                                    'title="' + helpers.escapeHTML(removeLabel) + '">' +
                                 '<i class="icon ion-md-close"></i>' +
                             '</button>' +
                         '</div>' +
-                        (entry.duration ? '<div class="bottom-right-overlay"><p class="length">' + formatLength(entry.duration) + '</p></div>' : '') +
+                        (entry.duration ? '<div class="bottom-right-overlay"><p class="length">' + helpers.formatLength(entry.duration) + '</p></div>' : '') +
                     '</div>' +
                     '<div class="video-card-row">' +
                         '<a href="/watch?v=' + encodeURIComponent(entry.id) + '">' +
-                            '<p dir="auto">' + escapeHTML(entry.title) + '</p>' +
+                            '<p dir="auto">' + helpers.escapeHTML(entry.title) + '</p>' +
                         '</a>' +
                     '</div>' +
                     '<div class="video-card-row flexible">' +

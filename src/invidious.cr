@@ -203,7 +203,7 @@ ASSET_COMMIT = Invidious::BuildInfo.asset_version("assets")
 # Start jobs
 
 if CONFIG.channel_threads > 0
-  Invidious::Jobs.register Invidious::Jobs::RefreshChannelsJob.new(PG_DB)
+  Invidious::Jobs.register Invidious::Jobs::RefreshChannelsJob.new
 end
 
 if CONFIG.feed_threads > 0
@@ -211,7 +211,7 @@ if CONFIG.feed_threads > 0
 end
 
 if CONFIG.statistics_enabled
-  Invidious::Jobs.register Invidious::Jobs::StatisticsRefreshJob.new(PG_DB, SOFTWARE)
+  Invidious::Jobs.register Invidious::Jobs::StatisticsRefreshJob.new(SOFTWARE)
 end
 
 if (CONFIG.use_pubsub_feeds.is_a?(Bool) && CONFIG.use_pubsub_feeds.as(Bool)) || (CONFIG.use_pubsub_feeds.is_a?(Int32) && CONFIG.use_pubsub_feeds.as(Int32) > 0)
@@ -219,7 +219,7 @@ if (CONFIG.use_pubsub_feeds.is_a?(Bool) && CONFIG.use_pubsub_feeds.as(Bool)) || 
 end
 
 if CONFIG.popular_enabled
-  Invidious::Jobs.register Invidious::Jobs::PullPopularVideosJob.new(PG_DB)
+  Invidious::Jobs.register Invidious::Jobs::PullPopularVideosJob.new
 end
 
 NOTIFICATION_CHANNEL = ::Channel(VideoNotification).new(32)
@@ -231,7 +231,6 @@ Invidious::Jobs.register Invidious::Jobs::RecommendationCatalogJob.new
 
 if CONFIG.refresh_recent_views_enabled
   Invidious::Jobs.register Invidious::Jobs::RefreshRecentViewsJob.new(
-    PG_DB,
     interval: CONFIG.refresh_recent_views_interval,
     batch_size: CONFIG.refresh_recent_views_batch,
     lookback_hours: CONFIG.refresh_recent_views_lookback_hours,

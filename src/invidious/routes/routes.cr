@@ -17,4 +17,12 @@ module Invidious::Routes
     "timing-allow-origin",
     "cross-origin-resource-policy",
   }
+
+  def self.proxy_request_headers(source : HTTP::Headers)
+    headers = HTTP::Headers.new
+    REQUEST_HEADERS_WHITELIST.each do |header|
+      headers[header] = source[header] if source[header]?
+    end
+    headers
+  end
 end

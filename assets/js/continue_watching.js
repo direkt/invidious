@@ -19,30 +19,14 @@
 
     entries = entries.slice(0, maxItems);
 
-    function formatLength(seconds) {
-        seconds = Math.max(0, Math.floor(seconds));
-        var h = Math.floor(seconds / 3600);
-        var m = Math.floor((seconds % 3600) / 60);
-        var s = seconds % 60;
-        var pad = function (n) { return n < 10 ? '0' + n : '' + n; };
-        return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : m + ':' + pad(s);
-    }
-
-    function escapeHTML(str) {
-        return String(str)
-            .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
-
     function buildCard(entry) {
         var pct = Math.min(100, Math.max(0, (entry.position / entry.duration) * 100));
         var col = document.createElement('div');
         col.className = 'pure-u-1 pure-u-md-1-4';
         var authorHref = entry.ucid ? '/channel/' + encodeURIComponent(entry.ucid) : null;
         var authorMarkup = authorHref
-            ? '<a href="' + authorHref + '"><p class="channel-name" dir="auto">' + escapeHTML(entry.author) + '</p></a>'
-            : '<p class="channel-name" dir="auto">' + escapeHTML(entry.author) + '</p>';
+            ? '<a href="' + authorHref + '"><p class="channel-name" dir="auto">' + helpers.escapeHTML(entry.author) + '</p></a>'
+            : '<p class="channel-name" dir="auto">' + helpers.escapeHTML(entry.author) + '</p>';
         col.innerHTML =
             '<div class="h-box">' +
                 '<div class="thumbnail">' +
@@ -53,17 +37,17 @@
                     '<div class="top-left-overlay">' +
                         '<button type="button" class="pure-button pure-button-secondary low-profile" ' +
                                 'data-continue-remove="' + encodeURIComponent(entry.id) + '" ' +
-                                'title="' + escapeHTML(labelRemove) + '">' +
+                                'title="' + helpers.escapeHTML(labelRemove) + '">' +
                             '<i class="icon ion-md-close"></i>' +
                         '</button>' +
                     '</div>' +
                     '<div class="bottom-right-overlay">' +
-                        '<p class="length">' + formatLength(entry.duration - entry.position) + ' left</p>' +
+                        '<p class="length">' + helpers.formatLength(entry.duration - entry.position) + ' left</p>' +
                     '</div>' +
                 '</div>' +
                 '<div class="video-card-row">' +
                     '<a href="/watch?v=' + encodeURIComponent(entry.id) + '&t=' + Math.floor(entry.position) + '">' +
-                        '<p dir="auto">' + escapeHTML(entry.title) + '</p>' +
+                        '<p dir="auto">' + helpers.escapeHTML(entry.title) + '</p>' +
                     '</a>' +
                 '</div>' +
                 '<div class="video-card-row flexible">' +
@@ -75,7 +59,7 @@
 
     var heading = document.createElement('div');
     heading.className = 'h-box';
-    heading.innerHTML = '<h3>' + escapeHTML(labelWatching) + '</h3>';
+    heading.innerHTML = '<h3>' + helpers.escapeHTML(labelWatching) + '</h3>';
     container.appendChild(heading);
 
     var grid = document.createElement('div');

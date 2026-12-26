@@ -126,8 +126,8 @@ module Invidious::Routing
   # -------------------
 
   def register_channel_routes
-    get "/channel/:ucid", Routes::Channels, :home
-    get "/channel/:ucid/home", Routes::Channels, :home
+    get "/channel/:ucid", Routes::Channels, :videos
+    get "/channel/:ucid/home", Routes::Channels, :videos
     get "/channel/:ucid/videos", Routes::Channels, :videos
     get "/channel/:ucid/shorts", Routes::Channels, :shorts
     get "/channel/:ucid/streams", Routes::Channels, :streams
@@ -241,8 +241,8 @@ module Invidious::Routing
     get "/s_p/:id/:name", Routes::Images, :s_p_image
     get "/yts/img/:name", Routes::Images, :yts_image
     get "/vi/:id/:name", Routes::Images, :thumbnails
-    get "/pl_c/:id/:name", Routes::Images, :pl_c_image
-    get "/tvfilm_banner/:id/:name", Routes::Images, :tvfilm_banner_image
+    get "/pl_c/:id/:name", Routes::Images, :playlist_or_banner_image
+    get "/tvfilm_banner/:id/:name", Routes::Images, :playlist_or_banner_image
   end
 
   def register_proxy_routes

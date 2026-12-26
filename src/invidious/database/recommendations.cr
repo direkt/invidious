@@ -136,17 +136,7 @@ module Invidious::Recommendations
         json.field "authorVerified", self.author_verified
 
         if author_thumbnail = self.author_thumbnail
-          json.field "authorThumbnails" do
-            json.array do
-              {32, 48, 76, 100, 176, 512}.each do |quality|
-                json.object do
-                  json.field "url", author_thumbnail.gsub(/=s\d+/, "=s#{quality}")
-                  json.field "width", quality
-                  json.field "height", quality
-                end
-              end
-            end
-          end
+          Invidious::JSONify::APIv1.author_thumbnails(json, author_thumbnail)
         end
 
         json.field "videoThumbnails" do

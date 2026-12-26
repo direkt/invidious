@@ -12,13 +12,7 @@ module Invidious::Routes::Images
   def self.ggpht(env)
     url = env.request.path.lchop("/ggpht")
 
-    headers = HTTP::Headers.new
-
-    REQUEST_HEADERS_WHITELIST.each do |header|
-      if env.request.headers[header]?
-        headers[header] = env.request.headers[header]
-      end
-    end
+    headers = Routes.proxy_request_headers(env.request.headers)
 
     begin
       GGPHT_POOL.client &.get(url, headers) do |resp|
@@ -42,13 +36,7 @@ module Invidious::Routes::Images
 
     url = "/sb/#{id}/#{storyboard}/#{index}?#{env.params.query}"
 
-    headers = HTTP::Headers.new
-
-    REQUEST_HEADERS_WHITELIST.each do |header|
-      if env.request.headers[header]?
-        headers[header] = env.request.headers[header]
-      end
-    end
+    headers = Routes.proxy_request_headers(env.request.headers)
 
     begin
       get_ytimg_pool(authority).client &.get(url, headers) do |resp|
@@ -63,13 +51,7 @@ module Invidious::Routes::Images
   def self.s_p_image(env, authority = "i9")
     url = env.request.resource
 
-    headers = HTTP::Headers.new
-
-    REQUEST_HEADERS_WHITELIST.each do |header|
-      if env.request.headers[header]?
-        headers[header] = env.request.headers[header]
-      end
-    end
+    headers = Routes.proxy_request_headers(env.request.headers)
 
     begin
       get_ytimg_pool(authority).client &.get(url, headers) do |resp|
@@ -81,21 +63,12 @@ module Invidious::Routes::Images
 
   # Both pl_c and tvfilm_banner use the same logic used in s_p_image(env)
   # just with a different authority ("i").
-  def self.pl_c_image(env)
-    self.s_p_image(env, "i")
-  end
-
-  def self.tvfilm_banner_image(env)
+  def self.playlist_or_banner_image(env)
     self.s_p_image(env, "i")
   end
 
   def self.yts_image(env)
-    headers = HTTP::Headers.new
-    REQUEST_HEADERS_WHITELIST.each do |header|
-      if env.request.headers[header]?
-        headers[header] = env.request.headers[header]
-      end
-    end
+    headers = Routes.proxy_request_headers(env.request.headers)
 
     begin
       YT_POOL.client &.get(env.request.resource, headers) do |response|
@@ -123,13 +96,7 @@ module Invidious::Routes::Images
     id = env.params.url["id"]
     name = env.params.url["name"]
 
-    headers = HTTP::Headers.new
-
-    REQUEST_HEADERS_WHITELIST.each do |header|
-      if env.request.headers[header]?
-        headers[header] = env.request.headers[header]
-      end
-    end
+    headers = Routes.proxy_request_headers(env.request.headers)
 
     begin
       fallback_names = thumbnail_fallback_names(name)

@@ -173,10 +173,6 @@ private module Parsers
         badges:             badges,
       })
     end
-
-    def self.parser_name
-      return {{ @type.name }}
-    end
   end
 
   # Parses a InnerTube channelRenderer into a SearchChannel. Returns nil when the given object isn't a channelRenderer
@@ -239,10 +235,6 @@ private module Parsers
         author_verified:  author_verified,
       })
     end
-
-    def self.parser_name
-      return {{ @type.name }}
-    end
   end
 
   # Parses an Innertube `hashtagTileRenderer` into a `SearchHashtag`.
@@ -288,10 +280,6 @@ private module Parsers
         channel_count: short_text_to_number(channel_count_txt || ""),
       })
     end
-
-    def self.parser_name
-      return {{ @type.name }}
-    end
   end
 
   # Parses a InnerTube gridPlaylistRenderer into a SearchPlaylist. Returns nil when the given object isn't a gridPlaylistRenderer
@@ -332,10 +320,6 @@ private module Parsers
         author_verified: author_verified,
       })
     end
-
-    def self.parser_name
-      return {{ @type.name }}
-    end
   end
 
   # Parses a InnerTube gridShowRenderer into a SearchPlaylist. Returns nil when the given object isn't a gridShowRenderer
@@ -374,10 +358,6 @@ private module Parsers
         thumbnail:       playlist_thumbnail,
         author_verified: author_verified,
       })
-    end
-
-    def self.parser_name
-      return {{ @type.name }}
     end
   end
 
@@ -434,10 +414,6 @@ private module Parsers
         thumbnail:       playlist_thumbnail,
         author_verified: author_verified,
       })
-    end
-
-    def self.parser_name
-      return {{ @type.name }}
     end
   end
 
@@ -506,10 +482,6 @@ private module Parsers
         badges:           badges,
       })
     end
-
-    def self.parser_name
-      return {{ @type.name }}
-    end
   end
 
   # Parses an InnerTube itemSectionRenderer into a SearchVideo.
@@ -534,10 +506,6 @@ private module Parsers
       child ||= PlaylistRendererParser.process(item_contents, author_fallback)
 
       return child
-    end
-
-    def self.parser_name
-      return {{ @type.name }}
     end
   end
 
@@ -566,10 +534,6 @@ private module Parsers
       child ||= GridShowRenderer.process(item_contents, author_fallback)
       child ||= ShortsLockupViewModelParser.process(item_contents, author_fallback)
       return child
-    end
-
-    def self.parser_name
-      return {{ @type.name }}
     end
   end
 
@@ -665,10 +629,6 @@ private module Parsers
         author_thumbnail:   nil,
         badges:             VideoBadges::None,
       })
-    end
-
-    def self.parser_name
-      return {{ @type.name }}
     end
   end
 
@@ -902,10 +862,6 @@ private module Parsers
         author_verified: author_verified,
       })
     end
-
-    def self.parser_name
-      return {{ @type.name }}
-    end
   end
 
   # Parses an InnerTube shortsLockupViewModel into a SearchVideo.
@@ -987,10 +943,6 @@ private module Parsers
 
       return Continuation.new(token) if token
     end
-
-    def self.parser_name
-      return {{ @type.name }}
-    end
   end
 end
 
@@ -1069,10 +1021,6 @@ private module Extractors
 
       return raw_items
     end
-
-    def self.extractor_name
-      return {{ @type.name }}
-    end
   end
 
   # Extracts items from the InnerTube response for search results
@@ -1131,10 +1079,6 @@ private module Extractors
         raise SearchRequiresAgeVerification.new if title == "Confirm your age"
       end
     end
-
-    def self.extractor_name
-      return {{ @type.name }}
-    end
   end
 
   # Extracts continuation items from a InnerTube response
@@ -1164,10 +1108,6 @@ private module Extractors
       content ||= target.dig?("richGridContinuation", "contents")
 
       return content.nil? ? [] of JSON::Any : content.as_a
-    end
-
-    def self.extractor_name
-      return {{ @type.name }}
     end
   end
 end
@@ -1244,13 +1184,13 @@ def parse_item(item : JSON::Any, author_fallback : String? = "", author_id_fallb
   # Each parser automatically validates the data given to see if the data is
   # applicable to itself. If not nil is returned and the next parser is attempted.
   ITEM_PARSERS.each do |parser|
-    LOGGER.trace("parse_item: Attempting to parse item using \"#{parser.parser_name}\" (cycling...)")
+    LOGGER.trace("parse_item: Attempting to parse item using \"#{parser.name}\" (cycling...)")
 
     if result = parser.process(item, author_fallback)
-      LOGGER.debug("parse_item: Successfully parsed via #{parser.parser_name}")
+      LOGGER.debug("parse_item: Successfully parsed via #{parser.name}")
       return result
     else
-      LOGGER.trace("parse_item: Parser \"#{parser.parser_name}\" does not apply. Cycling to the next one...")
+      LOGGER.trace("parse_item: Parser \"#{parser.name}\" does not apply. Cycling to the next one...")
     end
   end
 end
@@ -1271,13 +1211,13 @@ def extract_items(initial_data : InitialData, &)
 
   # This is identical to the parser cycling of parse_item().
   ITEM_CONTAINER_EXTRACTOR.each do |extractor|
-    LOGGER.trace("extract_items: Attempting to extract item container using \"#{extractor.extractor_name}\" (cycling...)")
+    LOGGER.trace("extract_items: Attempting to extract item container using \"#{extractor.name}\" (cycling...)")
 
     if container = extractor.process(unpackaged_data)
-      LOGGER.debug("extract_items: Successfully unpacked container with \"#{extractor.extractor_name}\"")
+      LOGGER.debug("extract_items: Successfully unpacked container with \"#{extractor.name}\"")
       container.each { |item| yield item }
     else
-      LOGGER.trace("extract_items: Extractor \"#{extractor.extractor_name}\" does not apply. Cycling to the next one...")
+      LOGGER.trace("extract_items: Extractor \"#{extractor.name}\" does not apply. Cycling to the next one...")
     end
   end
 end

@@ -2,6 +2,16 @@ require "json"
 
 module Invidious::Videos
   module Captions
+    def self.prioritize(captions : Array(Metadata), preferred : Array(String))
+      selected = captions.select do |caption|
+        preferred.includes?(caption.name) || preferred.includes?(caption.language_code.split("-")[0])
+      end
+      selected.sort_by! do |caption|
+        (preferred.index(caption.name) || preferred.index(caption.language_code.split("-")[0])).not_nil!
+      end
+      {selected, captions - selected}
+    end
+
     struct Metadata
       property name : String
       property language_code : String

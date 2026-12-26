@@ -137,6 +137,20 @@ module Invidious::Routes::API::V1::Channels
     return self.videos(env)
   end
 
+  private def self.videos_json(videos, locale, next_continuation)
+    JSON.build do |json|
+      json.object do
+        json.field "videos" do
+          json.array do
+            videos.each &.to_json(locale, json)
+          end
+        end
+
+        json.field "continuation", next_continuation if next_continuation
+      end
+    end
+  end
+
   def self.videos(env)
     locale = env.get("preferences").as(Preferences).locale
     ucid = env.params.url["ucid"]
@@ -169,17 +183,7 @@ module Invidious::Routes::API::V1::Channels
       end
     end
 
-    return JSON.build do |json|
-      json.object do
-        json.field "videos" do
-          json.array do
-            videos.each &.to_json(locale, json)
-          end
-        end
-
-        json.field "continuation", next_continuation if next_continuation
-      end
-    end
+    videos_json(videos, locale, next_continuation)
   end
 
   def self.shorts(env)
@@ -224,17 +228,7 @@ module Invidious::Routes::API::V1::Channels
       end
     end
 
-    return JSON.build do |json|
-      json.object do
-        json.field "videos" do
-          json.array do
-            videos.each &.to_json(locale, json)
-          end
-        end
-
-        json.field "continuation", next_continuation if next_continuation
-      end
-    end
+    videos_json(videos, locale, next_continuation)
   end
 
   def self.streams(env)
@@ -268,11 +262,17 @@ module Invidious::Routes::API::V1::Channels
       end
     end
 
-    return JSON.build do |json|
+    videos_json(videos, locale, next_continuation)
+  end
+
+  private def self.playlists_json(items, locale, next_continuation)
+    JSON.build do |json|
       json.object do
-        json.field "videos" do
+        json.field "playlists" do
           json.array do
-            videos.each &.to_json(locale, json)
+            items.each do |item|
+              item.to_json(locale, json) if item.is_a?(SearchPlaylist)
+            end
           end
         end
 
@@ -297,19 +297,7 @@ module Invidious::Routes::API::V1::Channels
 
     items, next_continuation = Invidious::Channels::Playlists.fetch_channel_playlists(channel.ucid, channel.author, continuation, sort_by)
 
-    JSON.build do |json|
-      json.object do
-        json.field "playlists" do
-          json.array do
-            items.each do |item|
-              item.to_json(locale, json) if item.is_a?(SearchPlaylist)
-            end
-          end
-        end
-
-        json.field "continuation", next_continuation if next_continuation
-      end
-    end
+    playlists_json(items, locale, next_continuation)
   end
 
   def self.podcasts(env)
@@ -325,19 +313,7 @@ module Invidious::Routes::API::V1::Channels
 
     items, next_continuation = Invidious::Channels::Playlists.fetch_channel_podcasts(channel.ucid, channel.author, continuation)
 
-    JSON.build do |json|
-      json.object do
-        json.field "playlists" do
-          json.array do
-            items.each do |item|
-              item.to_json(locale, json) if item.is_a?(SearchPlaylist)
-            end
-          end
-        end
-
-        json.field "continuation", next_continuation if next_continuation
-      end
-    end
+    playlists_json(items, locale, next_continuation)
   end
 
   def self.releases(env)
@@ -353,19 +329,7 @@ module Invidious::Routes::API::V1::Channels
 
     items, next_continuation = Invidious::Channels::Playlists.fetch_channel_releases(channel.ucid, channel.author, continuation)
 
-    JSON.build do |json|
-      json.object do
-        json.field "playlists" do
-          json.array do
-            items.each do |item|
-              item.to_json(locale, json) if item.is_a?(SearchPlaylist)
-            end
-          end
-        end
-
-        json.field "continuation", next_continuation if next_continuation
-      end
-    end
+    playlists_json(items, locale, next_continuation)
   end
 
   def self.courses(env)
@@ -381,19 +345,7 @@ module Invidious::Routes::API::V1::Channels
 
     items, next_continuation = Invidious::Channels::Playlists.fetch_channel_courses(channel.ucid, channel.author, continuation)
 
-    JSON.build do |json|
-      json.object do
-        json.field "playlists" do
-          json.array do
-            items.each do |item|
-              item.to_json(locale, json) if item.is_a?(SearchPlaylist)
-            end
-          end
-        end
-
-        json.field "continuation", next_continuation if next_continuation
-      end
-    end
+    playlists_json(items, locale, next_continuation)
   end
 
   def self.shows(env)
@@ -409,19 +361,7 @@ module Invidious::Routes::API::V1::Channels
 
     items, next_continuation = fetch_channel_shows(channel.ucid, channel.author, continuation)
 
-    JSON.build do |json|
-      json.object do
-        json.field "playlists" do
-          json.array do
-            items.each do |item|
-              item.to_json(locale, json) if item.is_a?(SearchPlaylist)
-            end
-          end
-        end
-
-        json.field "continuation", next_continuation if next_continuation
-      end
-    end
+    playlists_json(items, locale, next_continuation)
   end
 
   def self.community(env)

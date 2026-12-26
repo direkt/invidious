@@ -1,10 +1,9 @@
 class Invidious::Jobs::RefreshRecentViewsJob < Invidious::Jobs::BaseJob
-  private getter db : DB::Database
   private getter interval : Time::Span
   private getter batch_size : Int32
   private getter lookback_hours : Int32
 
-  def initialize(@db, @interval : Time::Span = 15.minutes,
+  def initialize(@interval : Time::Span = 15.minutes,
                  @batch_size : Int32 = 50, @lookback_hours : Int32 = 48)
   end
 

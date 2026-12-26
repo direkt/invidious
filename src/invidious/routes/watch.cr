@@ -91,8 +91,6 @@ module Invidious::Routes::Watch
       end
     end
 
-    video.info["relatedVideos"] = JSON.parse(related_videos.to_json)
-
     if nojs
       begin
         source = preferences.comments[0]
@@ -180,17 +178,7 @@ module Invidious::Routes::Watch
       end
     end
 
-    captions = video.captions
-
-    preferred_captions = captions.select do |caption|
-      params.preferred_captions.includes?(caption.name) ||
-        params.preferred_captions.includes?(caption.language_code.split("-")[0])
-    end
-    preferred_captions.sort_by! do |caption|
-      (params.preferred_captions.index(caption.name) ||
-        params.preferred_captions.index(caption.language_code.split("-")[0])).not_nil!
-    end
-    captions = captions - preferred_captions
+    preferred_captions, captions = Invidious::Videos::Captions.prioritize(video.captions, params.preferred_captions)
 
     aspect_ratio = "16:9"
 

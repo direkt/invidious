@@ -39,14 +39,8 @@ Spectator.describe Invidious::Channels::About do
   end
 end
 
-Spectator.describe Invidious::Channels::Community do
-  it "serializes an empty community page" do
-    result = described_class.extract_channel_community([] of JSON::Any, ucid: "test", locale: "en-US", format: "json", thin_mode: false)
-    expect(JSON.parse(result)["comments"].as_a).to be_empty
-  end
-
-  it "preserves posts without an author endpoint" do
-    thread = JSON.parse(<<-JSON)
+private def post_thread
+  JSON.parse(<<-JSON)
       {"commentThreadRenderer": {"comment": {"commentRenderer": {
         "commentId": "post", "authorText": {"runs": [{"text": "Unavailable"}]},
         "authorThumbnail": {"thumbnails": [{"url":"thumbnail"}]},
@@ -54,6 +48,16 @@ Spectator.describe Invidious::Channels::Community do
         "actionButtons": {"commentActionButtonsRenderer": {"likeButton": {"toggleButtonRenderer": {"accessibilityData": {"accessibilityData": {"label":"2 likes"}}}}}}
       }}}}
       JSON
+end
+
+Spectator.describe Invidious::Channels::Community do
+  it "serializes an empty community page" do
+    result = described_class.extract_channel_community([] of JSON::Any, ucid: "test", locale: "en-US", format: "json", thin_mode: false)
+    expect(JSON.parse(result)["comments"].as_a).to be_empty
+  end
+
+  it "preserves posts without an author endpoint" do
+    thread = post_thread
     result = described_class.extract_channel_community([thread], ucid: "test", locale: "en-US", format: "json", thin_mode: false)
     post = JSON.parse(result)["comments"][0]
     expect(post["commentId"].as_s).to eq("post")
@@ -63,5 +67,23 @@ Spectator.describe Invidious::Channels::Community do
     edited = JSON.parse(thread.to_json.sub("1 day ago", "1 day ago (edited)"))
     result = described_class.extract_channel_community([edited], ucid: "test", locale: "en-US", format: "json", thin_mode: false)
     expect(JSON.parse(result)["comments"][0]["isEdited"].as_bool).to be_true
+  end
+
+  it "preserves image sizes and nesting for single images, polls and galleries" do
+    image = {thumbnails: [{width: 4, height: 3, url: "image=w4-h3-p-nd-df-rwa"}]}
+    single = {backstageImageRenderer: {image: image}}
+    poll = {pollRenderer: {totalVotes: {simpleText: "2 votes"}, choices: [{image: image, text: {runs: [{text: "first"}]}}]}}
+    gallery = {postMultiImageRenderer: {images: [single]}}
+    threads = {single, poll, gallery}.map do |attachment|
+      thread = post_thread
+      thread["commentThreadRenderer"]["comment"]["commentRenderer"].as_h["backstageAttachment"] = JSON.parse(attachment.to_json)
+      thread
+    end
+    result = described_class.extract_channel_community(threads.to_a, ucid: "test", locale: "en-US", format: "json", thin_mode: false)
+    attachments = JSON.parse(result)["comments"].as_a.map(&.["attachment"])
+    expected = [320, 560, 640, 1280, 2000].map { |size| {url: "image=s#{size}", width: size, height: size * 3 // 4} }
+    expect(attachments[0]["imageThumbnails"].to_json).to eq(expected.to_json)
+    expect(attachments[1]["choices"][0]["image"].to_json).to eq(expected.to_json)
+    expect(attachments[2]["images"][0].to_json).to eq(expected.to_json)
   end
 end

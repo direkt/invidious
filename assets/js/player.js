@@ -204,10 +204,6 @@ function get_video_fill_mode() {
     return helpers.storage.get(video_fill_mode_key) === true;
 }
 
-function set_video_fill_mode(enabled) {
-    helpers.storage.set(video_fill_mode_key, enabled);
-}
-
 function apply_video_fill_mode(player, enabled) {
     if (enabled) {
         player.addClass('vjs-video-fill');
@@ -546,7 +542,7 @@ if (!video_data.params.listen) {
 
         handleClick: function () {
             var enabled = !this.player_.hasClass('vjs-video-fill');
-            set_video_fill_mode(enabled);
+            helpers.storage.set(video_fill_mode_key, enabled);
             apply_video_fill_mode(this.player_, enabled);
             this.updateState(enabled);
         },

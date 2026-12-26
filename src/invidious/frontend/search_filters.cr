@@ -1,3 +1,5 @@
+require "../search/filters"
+
 module Invidious::Frontend::SearchFilters
   extend self
 
@@ -51,53 +53,22 @@ module Invidious::Frontend::SearchFilters
     str << "\t\t\t\t</fieldset></div>\n"
   end
 
-  # Generates the HTML for the list of radio buttons of the "date" search filter
-  def make_date_filter_options(str : String::Builder, value : Search::Filters::Date, locale : String)
-    {% for value in Invidious::Search::Filters::Date.constants %}
-      {% date = value.underscore %}
+  {% for filter_type in [Search::Filters::Date, Search::Filters::Type, Search::Filters::Duration, Search::Filters::Sort] %}
+    {% kind = filter_type.resolve.name.split("::").last.underscore.id %}
+    def make_{{ kind }}_filter_options(str : String::Builder, value : {{ filter_type }}, locale : String)
+      {% for member in filter_type.resolve.constants %}
+        {% option = member.underscore %}
+        str << "\t\t\t\t\t\t<div>"
+        str << "<input type='radio' name='{{ kind }}' id='filter-{{ kind }}-{{ option }}' value='{{ option }}'"
+        str << " checked" if value.{{ option }}?
+        str << '>'
 
-      str << "\t\t\t\t\t\t<div>"
-      str << "<input type='radio' name='date' id='filter-date-{{ date }}' value='{{ date }}'"
-      str << " checked" if value.{{ date }}?
-      str << '>'
-
-      str << "<label for='filter-date-{{ date }}'>"
-      str << I18n.translate(locale, "search_filters_date_option_{{ date }}")
-      str << "</label></div>\n"
-    {% end %}
-  end
-
-  # Generates the HTML for the list of radio buttons of the "type" search filter
-  def make_type_filter_options(str : String::Builder, value : Search::Filters::Type, locale : String)
-    {% for value in Invidious::Search::Filters::Type.constants %}
-      {% type = value.underscore %}
-
-      str << "\t\t\t\t\t\t<div>"
-      str << "<input type='radio' name='type' id='filter-type-{{ type }}' value='{{ type }}'"
-      str << " checked" if value.{{ type }}?
-      str << '>'
-
-      str << "<label for='filter-type-{{ type }}'>"
-      str << I18n.translate(locale, "search_filters_type_option_{{ type }}")
-      str << "</label></div>\n"
-    {% end %}
-  end
-
-  # Generates the HTML for the list of radio buttons of the "duration" search filter
-  def make_duration_filter_options(str : String::Builder, value : Search::Filters::Duration, locale : String)
-    {% for value in Invidious::Search::Filters::Duration.constants %}
-      {% duration = value.underscore %}
-
-      str << "\t\t\t\t\t\t<div>"
-      str << "<input type='radio' name='duration' id='filter-duration-{{ duration }}' value='{{ duration }}'"
-      str << " checked" if value.{{ duration }}?
-      str << '>'
-
-      str << "<label for='filter-duration-{{ duration }}'>"
-      str << I18n.translate(locale, "search_filters_duration_option_{{ duration }}")
-      str << "</label></div>\n"
-    {% end %}
-  end
+        str << "<label for='filter-{{ kind }}-{{ option }}'>"
+        str << I18n.translate(locale, "search_filters_{{ kind }}_option_{{ option }}")
+        str << "</label></div>\n"
+      {% end %}
+    end
+  {% end %}
 
   # Generates the HTML for the list of checkboxes of the "features" search filter
   def make_features_filter_options(str : String::Builder, value : Search::Filters::Features, locale : String)
@@ -114,22 +85,6 @@ module Invidious::Frontend::SearchFilters
         str << I18n.translate(locale, "search_filters_features_option_{{ feature }}")
         str << "</label></div>\n"
       {% end %}
-    {% end %}
-  end
-
-  # Generates the HTML for the list of radio buttons of the "sort" search filter
-  def make_sort_filter_options(str : String::Builder, value : Search::Filters::Sort, locale : String)
-    {% for value in Invidious::Search::Filters::Sort.constants %}
-      {% sort = value.underscore %}
-
-      str << "\t\t\t\t\t\t<div>"
-      str << "<input type='radio' name='sort' id='filter-sort-{{ sort }}' value='{{ sort }}'"
-      str << " checked" if value.{{ sort }}?
-      str << '>'
-
-      str << "<label for='filter-sort-{{ sort }}'>"
-      str << I18n.translate(locale, "search_filters_sort_option_{{ sort }}")
-      str << "</label></div>\n"
     {% end %}
   end
 end

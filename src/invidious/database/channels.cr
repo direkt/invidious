@@ -119,36 +119,24 @@ module Invidious::Database::ChannelVideos
   #  Insert
   # -------------------
 
+  private def feed_change_conditions(table : String, with_premiere_timestamp : Bool)
+    conditions = [
+      "#{table}.title IS DISTINCT FROM $2",
+      "#{table}.published IS DISTINCT FROM $3",
+      "#{table}.ucid IS DISTINCT FROM $5",
+      "#{table}.author IS DISTINCT FROM $6",
+      "($7 > 0 AND #{table}.length_seconds IS DISTINCT FROM $7)",
+      "#{table}.live_now IS DISTINCT FROM $8",
+      "($11 AND NOT #{table}.is_short)",
+    ]
+    conditions << "#{table}.premiere_timestamp IS DISTINCT FROM $9" if with_premiere_timestamp
+    conditions.join(" OR ")
+  end
+
   def insert(video : ChannelVideo, with_premiere_timestamp : Bool = false) : UpsertResult
-    feed_change_conditions_conflict = [
-      "channel_videos.title IS DISTINCT FROM $2",
-      "channel_videos.published IS DISTINCT FROM $3",
-      "channel_videos.ucid IS DISTINCT FROM $5",
-      "channel_videos.author IS DISTINCT FROM $6",
-      "($7 > 0 AND channel_videos.length_seconds IS DISTINCT FROM $7)",
-      "channel_videos.live_now IS DISTINCT FROM $8",
-      "($11 AND NOT channel_videos.is_short)",
-    ]
-    feed_change_conditions_existing = [
-      "existing.title IS DISTINCT FROM $2",
-      "existing.published IS DISTINCT FROM $3",
-      "existing.ucid IS DISTINCT FROM $5",
-      "existing.author IS DISTINCT FROM $6",
-      "($7 > 0 AND existing.length_seconds IS DISTINCT FROM $7)",
-      "existing.live_now IS DISTINCT FROM $8",
-      "($11 AND NOT existing.is_short)",
-    ]
-
-    if with_premiere_timestamp
-      feed_change_conditions_conflict << "channel_videos.premiere_timestamp IS DISTINCT FROM $9"
-      feed_change_conditions_existing << "existing.premiere_timestamp IS DISTINCT FROM $9"
-      last_items = "premiere_timestamp = $9, views = $10"
-    else
-      last_items = "views = $10"
-    end
-
-    feed_changed_conflict = feed_change_conditions_conflict.join(" OR ")
-    feed_changed_existing = feed_change_conditions_existing.join(" OR ")
+    feed_changed_conflict = feed_change_conditions("channel_videos", with_premiere_timestamp)
+    feed_changed_existing = feed_change_conditions("existing", with_premiere_timestamp)
+    last_items = with_premiere_timestamp ? "premiere_timestamp = $9, views = $10" : "views = $10"
     any_changed_conflict = "#{feed_changed_conflict} OR channel_videos.views IS DISTINCT FROM $10"
 
     # A later refresh can lack the Shorts tab or alternate link. Keep positive

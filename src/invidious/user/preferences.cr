@@ -2,6 +2,8 @@ struct Preferences
   include JSON::Serializable
   include YAML::Serializable
 
+  SPONSORBLOCK_CATEGORIES = %w[sponsor intro outro interaction selfpromo music_offtopic preview filler]
+
   property annotations : Bool = CONFIG.default_user_preferences.annotations
   property annotations_subscribed : Bool = CONFIG.default_user_preferences.annotations_subscribed
   property sponsor_block : Bool = CONFIG.default_user_preferences.sponsor_block

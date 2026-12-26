@@ -2,6 +2,21 @@ module Invidious::Channels::Community
   extend self
   private IMAGE_QUALITIES = {320, 560, 640, 1280, 2000}
 
+  private def write_image_qualities(json, thumbnail)
+    width = thumbnail["width"].as_i
+    height = thumbnail["height"].as_i
+    aspect_ratio = (width.to_f / height.to_f)
+    url = thumbnail["url"].as_s.gsub(/=w\d+-h\d+(-p)?(-nd)?(-df)?(-rwa)?/, "=s640")
+
+    IMAGE_QUALITIES.each do |quality|
+      json.object do
+        json.field "url", url.gsub(/=s\d+/, "=s#{quality}")
+        json.field "width", quality
+        json.field "height", (quality / aspect_ratio).ceil.to_i
+      end
+    end
+  end
+
   # TODO: Add "sort_by"
   def fetch_channel_community(ucid, cursor, locale, format, thin_mode)
     if cursor.nil?
@@ -147,18 +162,8 @@ module Invidious::Channels::Community
                         json.field "imageThumbnails" do
                           json.array do
                             thumbnail = attachment["image"]["thumbnails"][0].as_h
-                            width = thumbnail["width"].as_i
-                            height = thumbnail["height"].as_i
-                            aspect_ratio = (width.to_f / height.to_f)
-                            url = thumbnail["url"].as_s.gsub(/=w\d+-h\d+(-p)?(-nd)?(-df)?(-rwa)?/, "=s640")
 
-                            IMAGE_QUALITIES.each do |quality|
-                              json.object do
-                                json.field "url", url.gsub(/=s\d+/, "=s#{quality}")
-                                json.field "width", quality
-                                json.field "height", (quality / aspect_ratio).ceil.to_i
-                              end
-                            end
+                            write_image_qualities(json, thumbnail)
                           end
                         end
                       end
@@ -176,19 +181,9 @@ module Invidious::Channels::Community
                                 # Ex post: https://www.youtube.com/post/UgkxD4XavXUD4NQiddJXXdohbwOwcVqrH9Re
                                 if choice["image"]?
                                   thumbnail = choice["image"]["thumbnails"][0].as_h
-                                  width = thumbnail["width"].as_i
-                                  height = thumbnail["height"].as_i
-                                  aspect_ratio = (width.to_f / height.to_f)
-                                  url = thumbnail["url"].as_s.gsub(/=w\d+-h\d+(-p)?(-nd)?(-df)?(-rwa)?/, "=s640")
                                   json.field "image" do
                                     json.array do
-                                      IMAGE_QUALITIES.each do |quality|
-                                        json.object do
-                                          json.field "url", url.gsub(/=s\d+/, "=s#{quality}")
-                                          json.field "width", quality
-                                          json.field "height", (quality / aspect_ratio).ceil.to_i
-                                        end
-                                      end
+                                      write_image_qualities(json, thumbnail)
                                     end
                                   end
                                 end
@@ -206,18 +201,8 @@ module Invidious::Channels::Community
                             attachment["images"].as_a.each do |image|
                               json.array do
                                 thumbnail = image["backstageImageRenderer"]["image"]["thumbnails"][0].as_h
-                                width = thumbnail["width"].as_i
-                                height = thumbnail["height"].as_i
-                                aspect_ratio = (width.to_f / height.to_f)
-                                url = thumbnail["url"].as_s.gsub(/=w\d+-h\d+(-p)?(-nd)?(-df)?(-rwa)?/, "=s640")
 
-                                IMAGE_QUALITIES.each do |quality|
-                                  json.object do
-                                    json.field "url", url.gsub(/=s\d+/, "=s#{quality}")
-                                    json.field "width", quality
-                                    json.field "height", (quality / aspect_ratio).ceil.to_i
-                                  end
-                                end
+                                write_image_qualities(json, thumbnail)
                               end
                             end
                           end

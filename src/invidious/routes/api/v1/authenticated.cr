@@ -158,7 +158,7 @@ module Invidious::Routes::API::V1::Authenticated
     force_refresh = env.params.query["refresh"]? == "1"
     feed_mode = env.params.query["mode"]? || "balanced"
 
-    videos, _total_count, generation = Invidious::User::Users.get_for_you_feed(user, max_results, page, expose_debug, force_refresh, feed_mode, env.params.query["generation"]?)
+    videos, _total_count, generation = Invidious::Recommendations.get_feed(user, max_results, page, expose_debug, force_refresh, feed_mode, env.params.query["generation"]?)
     env.response.headers["X-Recommendation-Generation"] = generation
     env.response.headers["Access-Control-Expose-Headers"] = "X-Recommendation-Generation"
 
@@ -357,20 +357,7 @@ module Invidious::Routes::API::V1::Authenticated
       return Errors.error_json(500, InfoException.new(HTML.unescape(video.subreason || video.reason || "Video unavailable")))
     end
 
-    playlist_video = PlaylistVideo.new({
-      title:          video.title,
-      id:             video.id,
-      author:         video.author,
-      ucid:           video.ucid,
-      length_seconds: video.length_seconds,
-      published:      video.published,
-      plid:           plid,
-      live_now:       video.live_now,
-      index:          Random::Secure.rand(0_i64..Int64::MAX),
-    })
-
-    Invidious::Database::PlaylistVideos.insert(playlist_video)
-    Invidious::Database::Playlists.update_video_added(plid, playlist_video.index)
+    playlist_video = Invidious::Playlists::Playlists.add_video(plid, video)
 
     env.response.headers["Location"] = "#{HOST_URL}/api/v1/auth/playlists/#{plid}/videos/#{playlist_video.index.to_u64.to_s(16).upcase}"
     env.response.status_code = 201

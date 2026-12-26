@@ -4,6 +4,7 @@ require "crypto/bcrypt/password"
 require "../config_helper"
 require "../../src/invidious/recommendations"
 require "../parsers_helper"
+require "../../src/invidious/jsonify/api_v1/common"
 require "../../src/invidious/user/user"
 require "../../src/invidious/user/cookies"
 require "../../src/invidious/user/converters"
@@ -11,6 +12,11 @@ require "../../src/invidious/database/*"
 require "../../src/invidious/database/migrations/*"
 require "../../src/invidious/http_server/utils"
 require "../../src/invidious/frontend/pagination"
+require "../../src/invidious/frontend/channel_page"
+require "../../src/invidious/routing"
+require "../../src/invidious/frontend/watch_page"
+require "../../src/invidious/frontend/misc"
+require "../../src/invidious/frontend/video_title"
 require "../../src/invidious/routes/api/v1/*"
 require "../../src/invidious/routes/*"
 
@@ -85,7 +91,17 @@ end
 
 # Replace network calls. A redirect or unsupported command must not request a video.
 def get_video(id : String, region = nil)
-  raise "Unexpected video request"
+  if id == "vid12345678"
+    related = %w[old blocked fresh].map { |key| {id: key, title: key, ucid: "UCtest"} }
+    tracks = {"French" => "fr-CA", "Spanish" => "es", "English" => "en"}.map do |name, code|
+      {name: {simpleText: name}, languageCode: code, baseUrl: "https://example.test"}
+    end
+    metadata = {title: "Example", relatedVideos: related, captions: {playerCaptionsTracklistRenderer: {captionTracks: tracks}}}
+    return Video.new({id: id, info: JSON.parse(metadata.to_json).as_h, updated: Time.utc})
+  end
+  raise "Unexpected video request" unless {"web12345678", "api12345678"}.includes?(id)
+  info = JSON.parse(%({"title":"Example","author":"Author","ucid":"UCtest","lengthSeconds":123})).as_h
+  Video.new({id: id, info: info, updated: Time.utc})
 end
 
 module Invidious::Playlists::Playlists
@@ -94,9 +110,25 @@ module Invidious::Playlists::Playlists
   end
 end
 
+module Invidious::Routes::Watch
+  ASSET_COMMIT = "test"
+
+  macro rendered(component)
+    {% if component == "components/player" %}
+      {preferred_captions.map(&.name), captions.map(&.name)}.to_json
+    {% else %}
+      ""
+    {% end %}
+  end
+
+  macro templated(name)
+    render "src/invidious/views/watch.ecr"
+  end
+end
+
 module Invidious::Routes::Embed
   macro rendered(name)
-    "unexpected playback"
+    {preferred_captions.map(&.name), captions.map(&.name)}
   end
 
   module YT
@@ -110,7 +142,9 @@ end
 
 module Invidious::Routes::Channels
   macro templated(name)
-    {% if name == "community" %}
+    {% if name == "channel" %}
+      selected_tab
+    {% elsif name == "community" %}
       items
     {% else %}
       post_response
@@ -119,7 +153,7 @@ module Invidious::Routes::Channels
 end
 
 module Invidious::Channels::About
-  record TestChannel, ucid : String, tabs : Array(String)
+  record TestChannel, ucid : String, tabs : Array(String), author : String = "Author", is_age_gated : Bool = false, auto_generated : Bool = false
 
   def self.get_about_info(ucid : String)
     TestChannel.new(ucid, [ucid])
@@ -143,6 +177,10 @@ module YoutubeAPI
 end
 
 module Invidious::Comments
+  def self.fetch_youtube(*args)
+    raise "Unexpected comments request"
+  end
+
   def self.fetch_community_post_comments(ucid, id)
     raise "Unexpected comment request"
   end
@@ -218,6 +256,7 @@ module Invidious::Routes::VideoPlayback
     end
 
     def get(url, headers, &)
+      raise "Incorrect playback headers" if headers["Range"]? != "bytes=2-4" || headers.has_key?("Cookie")
       status = URI.parse(url).query_params["sq"].to_i
       yield HTTP::Client::Response.new(status, body_io: IO::Memory.new("segment"))
     end
@@ -243,6 +282,86 @@ module Invidious::Channel::Tabs
   end
 end
 
+module Invidious::Routes::PreferencesRoute
+  ASSET_COMMIT = "test"
+  CONFIG       = Config.from_yaml("admins: [admin@example.test]")
+
+  module File
+    class_property saved : String?
+
+    def self.write(path, content)
+      self.saved = content
+    end
+  end
+
+  macro templated(name)
+    rendered {{ name }}
+  end
+end
+
+# Capture the actual route mappings while skipping unrelated requests.
+module Invidious::Routing
+  HANDLERS = {} of String => Proc(HTTP::Server::Context, String)
+
+  macro get(path, controller, method = :handle)
+    {% if controller.stringify == "Routes::Images" || {"/channel/:ucid", "/channel/:ucid/home", "/channel/:ucid/videos"}.includes?(path) %}
+      HANDLERS[{{ path }}] = ->(env : HTTP::Server::Context) { {{ controller }}.{{ method.id }}(env).to_s }
+    {% end %}
+  end
+end
+
+module Invidious::Routes::Images
+  record ImagePool, authority : String do
+    def client(&)
+      yield self
+    end
+
+    def get(url, headers, &)
+      body = {authority, url, headers["Range"]?, headers["Accept"]?, headers["Cookie"]?}.to_json
+      yield HTTP::Client::Response.new(200, body_io: IO::Memory.new(body))
+    end
+  end
+
+  GGPHT_POOL = ImagePool.new("ggpht")
+  YT_POOL    = ImagePool.new("youtube")
+
+  def self.get_ytimg_pool(authority)
+    ImagePool.new(authority)
+  end
+end
+
+module Invidious::Channel::Tabs
+  {% for tab in %w[videos 60_videos shorts 60_livestreams] %}
+    def self.get_{{ tab.id }}(channel : IV::Channels::About::TestChannel, *, continuation = nil, sort_by = "newest")
+      video = PlaylistVideo.new({id: {{ tab }}, title: "Example", author: channel.author, ucid: channel.ucid,
+        length_seconds: 100, published: Time.utc, plid: "PLtest", live_now: false, index: 1_i64})
+      {[video], continuation ? nil : "next"}
+    end
+  {% end %}
+end
+
+module Invidious::Channels::Playlists
+  def self.fetch_channel_playlists(ucid, author, continuation, sort_by)
+    fixture("playlists", continuation)
+  end
+
+  {% for tab in %w[podcasts releases courses] %}
+    def self.fetch_channel_{{ tab.id }}(ucid, author, continuation)
+      fixture({{ tab }}, continuation)
+    end
+  {% end %}
+
+  def self.fixture(tab, continuation)
+    playlist = SearchPlaylist.new({title: "Example", id: tab, author: "Author", ucid: "UCtest",
+                                   video_count: 0, videos: [] of SearchPlaylistVideo, thumbnail: nil, author_verified: false})
+    {[playlist, SearchPlaylistVideo.new({title: "Skip", id: "skip", length_seconds: 5})], continuation ? nil : "next"}
+  end
+end
+
+def fetch_channel_shows(ucid, author, continuation)
+  IV::Channels::Playlists.fixture("shows", continuation)
+end
+
 private def account_post(path, user, token, fields = {} of String => String)
   headers = HTTP::Headers{"Content-Type" => "application/x-www-form-urlencoded"}
   fields["csrf_token"] = token if token
@@ -264,6 +383,116 @@ Spectator.describe "Route regressions" do
     PG_DB.exec("CREATE SCHEMA public")
     Invidious::Database::Migrator.new(PG_DB).migrate
   end
+
+  it "persists web and API additions with the same playlist ordering and API location" do
+    user = route_user("additions@example.test")
+    playlist = IV::Playlists::Playlists.create_playlist("additions", PlaylistPrivacy::Private, user)
+    env = route_env("/playlist_ajax?playlist_id=#{playlist.id}&action=add_video&video_id=web12345678&redirect=false", user, "POST")
+    env.params.body["csrf_token"] = IV::Helpers::Tokens.generate_response("test-session", {":playlist_ajax"}, HMAC_KEY)
+    expect(IV::Routes::Playlists.playlist_ajax(env)).to eq("{}")
+    api = route_env("/api/v1/auth/playlists/#{playlist.id}/videos", user, "POST", %({"videoId":"api12345678"}))
+    api.params.url["plid"] = playlist.id
+    body = JSON.parse(IV::Routes::API::V1::Authenticated.insert_video_into_playlist(api))
+    expect(api.response.status_code).to eq(201)
+    saved = IV::Database::Playlists.select(id: playlist.id).not_nil!
+    expect(saved.video_count).to eq(2)
+    expect(body["index"].as_i).to eq(1)
+    index = saved.index.last.to_s(16).upcase
+    expect(body["indexId"].as_s).to eq(index)
+    expect(api.response.headers["Location"]).to eq("#{HOST_URL}#{api.request.path}/#{index}")
+    items = IV::Playlists::Playlists.get_playlist_videos(saved, offset: 0).map(&.as(PlaylistVideo))
+    expect(items.map(&.id)).to eq(%w[web12345678 api12345678])
+    items.each do |item|
+      expect({item.title, item.author, item.ucid, item.length_seconds, item.live_now}).to eq({"Example", "Author", "UCtest", 123, false})
+    end
+  end
+
+  it "updates admin switches only for admins, treating omitted and off fields as false" do
+    route = IV::Routes::PreferencesRoute
+    keys = %w[popular_enabled captcha_enabled login_enabled registration_enabled statistics_enabled]
+    guest = route_user("guest@example.test")
+    admin = route_user("admin@example.test")
+    IV::Database::Users.insert(guest)
+    IV::Database::Users.insert(admin)
+    route.update(account_post("preferences", guest, nil))
+    expect(IV::Routes::PreferencesRoute::File.saved).to be_nil
+    {"on", "off", nil}.each_with_index do |value, i|
+      fields = {} of String => String
+      keys.each_with_index do |key, j|
+        input = i.zero? || (i + j).even? ? value : "on"
+        fields[key] = input if input
+      end
+      route.update(account_post("preferences", admin, nil, fields))
+      saved = YAML.parse(IV::Routes::PreferencesRoute::File.saved.not_nil!)
+      keys.each { |key| expect(saved[key].as_bool).to eq(fields[key]? == "on") }
+    end
+  end
+
+  it "offers SponsorBlock categories in order, saves checked values and filters the API request" do
+    keys = %w[sponsor intro outro interaction selfpromo music_offtopic preview filler]
+    user = route_user("categories@example.test")
+    IV::Database::Users.insert(user)
+    form = XML.parse_html(IV::Routes::PreferencesRoute.show(route_env("/preferences", user)))
+    inputs = form.xpath_nodes("//input[starts-with(@name, 'sponsor_block_categories[')]").to_a
+    expect(inputs.map(&.["name"])).to eq(keys.map { |key| "sponsor_block_categories[#{key}]" })
+    expect(inputs.last["checked"]?).to be_nil
+    inputs.each_with_index do |input, i|
+      expect(input.parent.not_nil!.content.strip).to eq(I18n.translate("en-US", "preferences_sponsor_block_category_#{keys[i]}_label"))
+    end
+    fields = {"sponsor_block_categories[filler]" => "on", "sponsor_block_categories[intro]" => "on", "sponsor_block_categories[unknown]" => "on"}
+    IV::Routes::PreferencesRoute.update(account_post("preferences", user, nil, fields))
+    saved = IV::Database::Users.select(email: user.email).not_nil!
+    expect(saved.preferences.sponsor_block_categories).to eq(%w[intro filler])
+    saved.preferences.sponsor_block_categories << "unknown"
+    api = IV::Routes::API::V1::Videos
+    env = route_env("/api/v1/sponsors/abcdefghijk", saved)
+    env.params.url["id"] = "abcdefghijk"
+    api.sponsorblock_cache_put(api.sponsorblock_cache_key("abcdefghijk", %w[intro filler]), "[1]")
+    expect(api.sponsors(env)).to eq("[1]")
+  end
+
+  it "routes all channel landing URLs to the videos tab" do
+    IV::Routing.register_channel_routes
+    {"/channel/:ucid", "/channel/:ucid/home", "/channel/:ucid/videos"}.each do |path|
+      env = route_env(path.sub(":ucid", "UCtest"))
+      env.params.url["ucid"] = "UCtest"
+      expect(IV::Routing::HANDLERS[path].call(env)).to eq("Videos")
+    end
+  end
+
+  it "keeps image proxy authorities, request paths and selected headers" do
+    IV::Routing.register_image_routes
+    paths = {"/ggpht/:id" => {"ggpht", "/abc"}, "/pl_c/:id/:name" => {"i", "/pl_c/abc/photo"},
+             "/tvfilm_banner/:id/:name" => {"i", "/tvfilm_banner/abc/photo"}, "/s_p/:id/:name" => {"i9", "/s_p/abc/photo"},
+             "/sb/:authority/:id/:storyboard/:index" => {"i2", "/sb/abc/story/2?sig=xyz"},
+             "/yts/img/:name" => {"youtube", "/yts/img/photo"}, "/vi/:id/:name" => {"i", "/vi/abc/photo"}}
+    paths.each do |route, target|
+      env = route_env(route.starts_with?("/ggpht") ? "/ggpht/abc" : target[1])
+      {"id" => "abc", "name" => "photo", "authority" => "i2", "storyboard" => "story", "index" => "2"}.each { |key, value| env.params.url[key] = value }
+      env.request.headers["Range"] = "bytes=2-4"
+      env.request.headers["Accept"] = "image/jpeg"
+      env.request.headers["Cookie"] = "private"
+      env.response.output = output = IO::Memory.new
+      IV::Routing::HANDLERS[route].call(env)
+      expect(output.to_s).to eq({target[0], target[1], "bytes=2-4", "image/jpeg", nil}.to_json)
+    end
+  end
+
+  {% for tab, id in {"videos" => "60_videos", "shorts" => "shorts", "streams" => "60_livestreams", "playlists" => "playlists", "podcasts" => "podcasts", "releases" => "releases", "courses" => "courses", "shows" => "shows"} %}
+    it "serializes channel {{ tab.id }} with a continuation only when available" do
+      {"", "?continuation=next"}.each do |query|
+        env = route_env("/api/v1/channels/shorts/{{ tab.id }}#{query}")
+        env.params.url["ucid"] = "shorts"
+        result = JSON.parse(IV::Routes::API::V1::Channels.{{ tab.id }}(env))
+        {% if {"videos", "shorts", "streams"}.includes?(tab) %}
+          expect(result["videos"].as_a.map(&.["videoId"].as_s)).to eq([{{ id }}])
+        {% else %}
+          expect(result["playlists"].as_a.map(&.["playlistId"].as_s)).to eq([{{ id }}])
+        {% end %}
+        expect(result["continuation"]?.try(&.as_s)).to eq(query.empty? ? "next" : nil)
+      end
+    end
+  {% end %}
 
   it "sets each preference checkbox only for on" do
     user = route_user("checkbox@example.test")
@@ -300,6 +529,8 @@ Spectator.describe "Route regressions" do
   it "returns live segment status for streamed data and empty errors" do
     {206, 404}.each do |status|
       env = route_env("/videoplayback?host=video.googlevideo.com&sq=#{status}")
+      env.request.headers["Range"] = "bytes=2-4"
+      env.request.headers["Cookie"] = "private"
       output = IO::Memory.new
       env.response.output = output
       IV::Routes::VideoPlayback.get_video_playback(env)
@@ -593,6 +824,35 @@ Spectator.describe "Route regressions" do
     env = route_env("/embed/?list=#{playlist.id}&index=0")
     Invidious::Routes::Embed.redirect(env)
     expect(env.response.headers["Location"]?).to eq("/embed/abcdefghijk?list=#{playlist.id}&index=0")
+    series = route_env("/embed/videoseries?list=#{playlist.id}&index=0")
+    series.params.url["id"] = "videoseries"
+    IV::Routes::Embed.show(series)
+    expect(series.response.headers["Location"]).to eq(env.response.headers["Location"])
+  end
+
+  it "orders captions by name or language and filters watched page suggestions before autoplay" do
+    user = route_user
+    user.preferences = Preferences.from_json(%({"captions":["English","fr",""],"blocked_phrases":["blocked"],"watch_history":false,"continue":true}))
+    env = route_env("/embed/vid12345678?quality=sabr", user)
+    env.params.url["id"] = "vid12345678"
+    tracks = { %w[English French], ["Spanish"] }
+    expect(IV::Routes::Embed.show(env)).to eq(tracks)
+    watch = route_env("/watch?v=vid12345678&quality=sabr", user)
+    watch.set("csrf_token", "test")
+    html = IV::Routes::Watch.handle(watch).to_s
+    expect(html).to contain(tracks.to_json)
+    expect(html).not_to contain("/watch?v=blocked")
+    expect(html.scan(/class="video-card-row".*?href="\/watch\?v=(\w+)/m).map(&.[1])).to eq(%w[fresh old])
+    data = JSON.parse(XML.parse_html(html).xpath_string("string(//script[@id='video_data'])"))
+    expect(data["play_next"].as_bool).to be_true
+    expect(data["next_video"].as_s).to eq("fresh")
+  end
+
+  it "keeps explicit embedded series order when no playlist ID is supplied" do
+    env = route_env("/embed/videoseries?playlist=abcdefghijk,abcdefghij2&start=9")
+    env.params.url["id"] = "videoseries"
+    IV::Routes::Embed.show(env)
+    expect(env.response.headers["Location"]).to eq("/embed/abcdefghijk?start=9&playlist=abcdefghij2")
   end
 
   it "redirects a long embed ID before attempting playback" do

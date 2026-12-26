@@ -91,12 +91,7 @@ module Invidious::Routes::VideoPlayback
     host = "https://#{host}"
     url = "/videoplayback?#{query_params}"
 
-    headers = HTTP::Headers.new
-    REQUEST_HEADERS_WHITELIST.each do |header|
-      if env.request.headers[header]?
-        headers[header] = env.request.headers[header]
-      end
-    end
+    headers = Routes.proxy_request_headers(env.request.headers)
 
     # See: https://github.com/iv-org/invidious/issues/3302
     range_header = env.request.headers["Range"]?

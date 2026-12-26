@@ -41,20 +41,7 @@ module Invidious::JSONify::APIv1
       json.field "authorUrl", "/channel/#{video.ucid}"
       json.field "authorVerified", video.author_verified
 
-      json.field "authorThumbnails" do
-        json.array do
-          qualities = {32, 48, 76, 100, 176, 512}
-
-          qualities.each do |quality|
-            json.object do
-              json.field "url", video.author_thumbnail.gsub(/=s\d+/, "=s#{quality}")
-              json.field "width", quality
-              json.field "height", quality
-            end
-          end
-        end
-      end
-
+      author_thumbnails(json, video.author_thumbnail)
       json.field "subCountText", video.sub_count_text
 
       json.field "lengthSeconds", video.length_seconds
@@ -93,16 +80,7 @@ module Invidious::JSONify::APIv1
               # Not available on MPEG-4 Timed Text (`text/mp4`) streams (livestreams only)
               json.field "bitrate", fmt["bitrate"].as_i.to_s if fmt["bitrate"]?
 
-              if proxy
-                json.field "url", Invidious::HttpServer::Utils.proxy_video_url(
-                  fmt["url"].to_s, absolute: true
-                )
-              else
-                json.field "url", fmt["url"]
-              end
-
-              json.field "itag", fmt["itag"].as_i.to_s
-              json.field "type", fmt["mimeType"]
+              format_source(json, fmt, proxy)
               json.field "clen", fmt["contentLength"]? || "-1"
 
               # Last modified is a unix timestamp with µS, with the dot omitted.
@@ -116,32 +94,7 @@ module Invidious::JSONify::APIv1
 
               json.field "projectionType", fmt["projectionType"]
 
-              height = fmt["height"]?.try &.as_i
-              width = fmt["width"]?.try &.as_i
-
-              fps = fmt["fps"]?.try &.as_i
-
-              if fps
-                json.field "fps", fps
-              end
-
-              if height && width
-                json.field "size", "#{width}x#{height}"
-                json.field "resolution", "#{height}p"
-
-                quality_label = "#{width > height ? height : width}p"
-
-                if fps && fps > 30
-                  quality_label += fps.to_s
-                end
-
-                json.field "qualityLabel", quality_label
-              end
-
-              if fmt_info = Invidious::Videos::Formats.itag_to_metadata?(fmt["itag"])
-                json.field "container", fmt_info["ext"]
-                json.field("encoding", fmt_info["vcodec"]? || fmt_info["acodec"])
-              end
+              format_metadata(json, fmt)
 
               # Livestream chunk infos
               json.field "targetDurationSec", fmt["targetDurationSec"].as_i if fmt.has_key?("targetDurationSec")
@@ -163,45 +116,12 @@ module Invidious::JSONify::APIv1
         json.array do
           video.fmt_stream.each do |fmt|
             json.object do
-              if proxy
-                json.field "url", Invidious::HttpServer::Utils.proxy_video_url(
-                  fmt["url"].to_s, absolute: true
-                )
-              else
-                json.field "url", fmt["url"]
-              end
-              json.field "itag", fmt["itag"].as_i.to_s
-              json.field "type", fmt["mimeType"]
+              format_source(json, fmt, proxy)
               json.field "quality", fmt["quality"]
 
               json.field "bitrate", fmt["bitrate"].as_i.to_s if fmt["bitrate"]?
 
-              height = fmt["height"]?.try &.as_i
-              width = fmt["width"]?.try &.as_i
-
-              fps = fmt["fps"]?.try &.as_i
-
-              if fps
-                json.field "fps", fps
-              end
-
-              if height && width
-                json.field "size", "#{width}x#{height}"
-                json.field "resolution", "#{height}p"
-
-                quality_label = "#{width > height ? height : width}p"
-
-                if fps && fps > 30
-                  quality_label += fps.to_s
-                end
-
-                json.field "qualityLabel", quality_label
-              end
-
-              if fmt_info = Invidious::Videos::Formats.itag_to_metadata?(fmt["itag"])
-                json.field("container", fmt_info["ext"])
-                json.field("encoding", fmt_info["vcodec"]? || fmt_info["acodec"])
-              end
+              format_metadata(json, fmt)
             end
           end
         end
@@ -278,6 +198,48 @@ module Invidious::JSONify::APIv1
           end
         end
       end
+    end
+  end
+
+  private def format_source(json, fmt, proxy)
+    if proxy
+      json.field "url", Invidious::HttpServer::Utils.proxy_video_url(
+        fmt["url"].to_s, absolute: true
+      )
+    else
+      json.field "url", fmt["url"]
+    end
+
+    json.field "itag", fmt["itag"].as_i.to_s
+    json.field "type", fmt["mimeType"]
+  end
+
+  private def format_metadata(json, fmt)
+    height = fmt["height"]?.try &.as_i
+    width = fmt["width"]?.try &.as_i
+
+    fps = fmt["fps"]?.try &.as_i
+
+    if fps
+      json.field "fps", fps
+    end
+
+    if height && width
+      json.field "size", "#{width}x#{height}"
+      json.field "resolution", "#{height}p"
+
+      quality_label = "#{width > height ? height : width}p"
+
+      if fps && fps > 30
+        quality_label += fps.to_s
+      end
+
+      json.field "qualityLabel", quality_label
+    end
+
+    if fmt_info = Invidious::Videos::Formats.itag_to_metadata?(fmt["itag"])
+      json.field "container", fmt_info["ext"]
+      json.field("encoding", fmt_info["vcodec"]? || fmt_info["acodec"])
     end
   end
 

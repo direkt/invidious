@@ -89,7 +89,7 @@ module Invidious::Routes::Feeds
     feed_mode = env.params.query["mode"]? || "balanced"
     feed_mode = "balanced" unless {"familiar", "balanced", "explore"}.includes?(feed_mode)
 
-    videos, total_count, generation = Invidious::User::Users.get_for_you_feed(user, max_results, page, expose_debug, force_refresh, feed_mode, env.params.query["generation"]?)
+    videos, total_count, generation = Invidious::Recommendations.get_feed(user, max_results, page, expose_debug, force_refresh, feed_mode, env.params.query["generation"]?)
 
     base_url = "/feed/for_you"
     base_query = URI::Params.new

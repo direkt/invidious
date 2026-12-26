@@ -1,0 +1,6 @@
+<% linked = !item.ucid.to_s.empty? %>
+<% if linked %><a href="/channel/<%= item.ucid %>"><% end %>
+    <p class="channel-name" dir="auto"><%= HTML.escape(item.author) %>
+        <%- if author_verified %>&nbsp;<i class="icon ion ion-md-checkmark-circle"></i><% end -%>
+    </p>
+<% if linked %></a><% end %>
