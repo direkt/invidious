@@ -1,5 +1,4 @@
 require "../config_helper"
-require "http_proxy"
 require "../../src/invidious/yt_backend/socks_proxy"
 require "../../src/invidious/yt_backend/connection_pool"
 

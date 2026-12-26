@@ -1,3 +1,6 @@
+# Load the shard first so its HTTP::Client#io does not replace our reconnect guard.
+require "http_proxy"
+
 # Override of the TCPSocket and HTTP::Client classes in order to allow an
 # IP family to be selected for domains that resolve to both IPv4 and
 # IPv6 addresses.
