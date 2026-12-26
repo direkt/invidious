@@ -847,13 +847,12 @@ Spectator.describe "Background refresh workers" do
       # Each cycle can still have its final worker running at the sleep boundary.
       deadline = Time.monotonic + 5.seconds
       while Time.monotonic < deadline
-        break if subscriptions.requested.size > 1 &&
+        break if subscriptions.requested.size == ids.size &&
                  PG_DB.query_one("SELECT count(*) FROM channels WHERE author IS NULL", as: Int64) == 0 &&
                  PG_DB.query_one("SELECT count(*) FROM users WHERE feed_needs_update", as: Int64) == 0
         sleep 10.milliseconds
       end
-      # This tests slot reuse. The existing nested query_all/each skips one row.
-      expect(subscriptions.requested.uniq.size).to be > 1
+      expect(subscriptions.requested.sort).to eq(ids.sort)
       expect(subscriptions.peak).to eq(1)
       expect(PG_DB.query_all("SELECT author FROM channels ORDER BY id", as: String)).to eq(ids.sort.map { |id| "refreshed #{id}" })
       expect(PG_DB.query_one("SELECT count(*) FROM users WHERE NOT feed_needs_update", as: Int64)).to eq(3_i64)
