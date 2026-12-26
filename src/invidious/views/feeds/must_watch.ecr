@@ -27,12 +27,23 @@
                 <button class="pure-button pure-button-primary" type="submit"><%= I18n.translate(locale, "generic_button_save") %></button>
             </form>
         </details>
-        <script src="/js/subscription_manager_filter.js?v=<%= ASSET_COMMIT %>"></script>
+        <script defer src="/js/subscription_manager_filter.js?v=<%= ASSET_COMMIT %>"></script>
     <% end %>
     <% unless selected.empty? %>
         <nav>
-            <a href="/feed/must_watch" <% unless show_all %>aria-current="page"<% end %>><%= I18n.translate(locale, "Unwatched") %></a>
-            <a href="/feed/must_watch?view=all" <% if show_all %>aria-current="page"<% end %>><%= I18n.translate(locale, "All videos") %></a>
+            <a href="<%= HTML.escape(unwatched_url) %>" <% unless show_all %>aria-current="page"<% end %>><%= I18n.translate(locale, "Unwatched") %></a>
+            <a href="<%= HTML.escape(all_url) %>" <% if show_all %>aria-current="page"<% end %>><%= I18n.translate(locale, "All videos") %></a>
+            <form action="/feed/must_watch" method="get" class="pure-form">
+                <% if show_all %><input type="hidden" name="view" value="all"><% end %>
+                <select name="channel" id="must-watch-channel" aria-label="<%= I18n.translate(locale, "Filter channels") %>">
+                    <option value=""><%= I18n.translate(locale, "All channels") %></option>
+                    <% channels.each do |channel| %>
+                        <% next unless selected.includes?(channel.id) %>
+                        <option value="<%= HTML.escape(channel.id) %>"<% if channel_filter == channel.id %> selected<% end %>><%= HTML.escape(channel.author) %></option>
+                    <% end %>
+                </select>
+                <noscript><button type="submit" class="pure-button"><%= I18n.translate(locale, "search_filters_apply_button") %></button></noscript>
+            </form>
         </nav>
         <% if videos.empty? %>
             <p><%= I18n.translate(locale, show_all || cursor ? "No videos here yet." : "You're all caught up.") %></p>
@@ -52,7 +63,7 @@
 <script src="/js/watched_indicator.js"></script>
 <%=
   IV::Frontend::Pagination.nav_ctoken(locale,
-    base_url: show_all ? "/feed/must_watch?view=all" : "/feed/must_watch",
+    base_url: show_all ? all_url : unwatched_url,
     ctoken: next_cursor,
     first_page: cursor.nil?,
     params: URI::Params.new,

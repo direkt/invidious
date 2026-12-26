@@ -383,3 +383,15 @@ test('For You only counts cards that remain visible in an active tab for a full 
     assert.equal(fields.get('csrf_token'), 'token+');
     assert.equal(fields.get('ids'), 'abcdefghijk,12345678901');
 });
+
+test('changing the Must Watch channel submits the feed filter', () => {
+    const channel = new EventTarget();
+    let submissions = 0;
+    channel.form = {submit: () => submissions++};
+    vm.runInNewContext(script('subscription_manager_filter.js'), {
+        document: {getElementById: id => id === 'must-watch-channel' ? channel : null},
+    });
+    assert.equal(submissions, 0);
+    channel.dispatchEvent(new Event('change'));
+    assert.equal(submissions, 1);
+});

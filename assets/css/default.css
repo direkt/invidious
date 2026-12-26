@@ -1250,7 +1250,7 @@ h1, h2, h3, h4, h5, p,
 
 .must-watch details { border: 1px solid rgba(128,128,128,.35); border-radius: 6px; padding: 1em; }
 .must-watch summary { cursor: pointer; font-weight: bold; }
-.must-watch form { margin-top: 1em; }
+.must-watch details form { margin-top: 1em; }
 .must-watch #subscription-manager-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
@@ -1260,7 +1260,8 @@ h1, h2, h3, h4, h5, p,
 }
 .must-watch label { cursor: pointer; padding: .5em; }
 .must-watch label:hover { background: rgba(128,128,128,.12); }
-.must-watch nav { display: flex; gap: 1.5em; margin: 1.5em 0; }
+.must-watch nav form, .must-watch nav select { max-width: 100%; }
+.must-watch nav { display: flex; align-items: center; flex-wrap: wrap; gap: 1.5em; margin: 1.5em 0; }
 .must-watch [aria-current] { font-weight: bold; border-bottom: 2px solid; padding-bottom: .4em; }
 
 .length-watch-page{

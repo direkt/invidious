@@ -113,10 +113,22 @@ module Invidious::Routes::Feeds
     channels = Invidious::Database::Channels.select(user.subscriptions)
     channels.sort_by! { |channel| {selected.includes?(channel.id) ? 0 : 1, channel.author.downcase} }
 
+    channel_filter = env.params.query["channel"]?
+    channel_filter = nil unless channel_filter && selected.includes?(channel_filter)
+    feed_channels = channel_filter ? [channel_filter] : selected.to_a
+
+    unwatched_url = "/feed/must_watch"
+    all_url = "/feed/must_watch?view=all"
+    if channel_filter
+      param = "channel=#{URI.encode_www_form(channel_filter)}"
+      unwatched_url += "?#{param}"
+      all_url += "&#{param}"
+    end
+
     show_all = env.params.query["view"]? == "all"
     cursor = env.params.query["continuation"]?
     limit = user.preferences.max_results.clamp(1, MAX_ITEMS_PER_PAGE)
-    videos = Invidious::User::Users.get_must_watch_feed(user, selected.to_a, limit + 1, show_all, cursor)
+    videos = Invidious::User::Users.get_must_watch_feed(user, feed_channels, limit + 1, show_all, cursor)
     if videos.size > limit
       videos.pop
       next_cursor = videos.last.id

@@ -1,5 +1,12 @@
 (function () {
     'use strict';
+    var channel = document.getElementById('must-watch-channel');
+    if (channel) {
+        channel.addEventListener('change', function () {
+            channel.form.submit();
+        });
+    }
+
     var input = document.getElementById('subscription-manager-filter');
     var list = document.getElementById('subscription-manager-list');
     if (!input || !list) return;
