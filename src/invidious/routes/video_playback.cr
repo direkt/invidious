@@ -153,7 +153,7 @@ module Invidious::Routes::VideoPlayback
         host = "https://#{fallback_host}"
         client.close
         client = make_client(URI.parse(host), region, force_resolve: true, force_youtube_headers: is_live_segment)
-      rescue ex
+      rescue
       end
     end
 
