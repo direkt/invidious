@@ -15,75 +15,49 @@ Spectator.describe Invidious::Search::Query do
     #  Query parsing
     # -------------------
 
-    it "parses query with URL prameters (q)" do
-      query = described_class.new(
-        HTTP::Params.parse("q=What+is+Love+10+hour&type=video&duration=long"),
-        Invidious::Search::Query::Type::Regular, nil
-      )
-
-      expect(query.type).to eq(Invidious::Search::Query::Type::Regular)
-      expect(query.channel).to be_empty
-      expect(query.text).to eq("What is Love 10 hour")
-
-      expect(query.filters).to eq(
-        Invidious::Search::Filters.new(
-          type: Invidious::Search::Filters::Type::Video,
-          duration: Invidious::Search::Filters::Duration::Long
-        )
-      )
+    it "checks emptiness before removing legacy filters" do
+      expect(described_class.new(HTTP::Params.parse("q=++")).empty?).to be_true
+      query = described_class.new(HTTP::Params.parse("q=duration:long"))
+      expect(query.text).to be_empty
+      expect(query.empty?).to be_false
     end
 
-    it "parses query with URL prameters (search_query)" do
-      query = described_class.new(
-        HTTP::Params.parse("search_query=What+is+Love+10+hour&type=video&duration=long"),
-        Invidious::Search::Query::Type::Regular, nil
-      )
-
-      expect(query.type).to eq(Invidious::Search::Query::Type::Regular)
-      expect(query.channel).to be_empty
-      expect(query.text).to eq("What is Love 10 hour")
-
-      expect(query.filters).to eq(
-        Invidious::Search::Filters.new(
-          type: Invidious::Search::Filters::Type::Video,
-          duration: Invidious::Search::Filters::Duration::Long
+    {% for key in %w[q search_query] %}
+      it "parses query with URL parameters ({{ key.id }})" do
+        query = described_class.new(
+          HTTP::Params.parse("{{ key.id }}=What+is+Love+10+hour&type=video&duration=long"),
+          Invidious::Search::Query::Type::Regular, nil
         )
-      )
-    end
 
-    it "parses query with legacy filters (q)" do
-      query = described_class.new(
-        HTTP::Params.parse("q=Nyan+cat+duration:long"),
-        Invidious::Search::Query::Type::Regular, nil
-      )
+        expect(query.type).to eq(Invidious::Search::Query::Type::Regular)
+        expect(query.channel).to be_empty
+        expect(query.text).to eq("What is Love 10 hour")
 
-      expect(query.type).to eq(Invidious::Search::Query::Type::Regular)
-      expect(query.channel).to be_empty
-      expect(query.text).to eq("Nyan cat")
-
-      expect(query.filters).to eq(
-        Invidious::Search::Filters.new(
-          duration: Invidious::Search::Filters::Duration::Long
+        expect(query.filters).to eq(
+          Invidious::Search::Filters.new(
+            type: Invidious::Search::Filters::Type::Video,
+            duration: Invidious::Search::Filters::Duration::Long
+          )
         )
-      )
-    end
+      end
 
-    it "parses query with legacy filters (search_query)" do
-      query = described_class.new(
-        HTTP::Params.parse("search_query=Nyan+cat+duration:long"),
-        Invidious::Search::Query::Type::Regular, nil
-      )
-
-      expect(query.type).to eq(Invidious::Search::Query::Type::Regular)
-      expect(query.channel).to be_empty
-      expect(query.text).to eq("Nyan cat")
-
-      expect(query.filters).to eq(
-        Invidious::Search::Filters.new(
-          duration: Invidious::Search::Filters::Duration::Long
+      it "parses query with legacy filters ({{ key.id }})" do
+        query = described_class.new(
+          HTTP::Params.parse("{{ key.id }}=Nyan+cat+duration:long"),
+          Invidious::Search::Query::Type::Regular, nil
         )
-      )
-    end
+
+        expect(query.type).to eq(Invidious::Search::Query::Type::Regular)
+        expect(query.channel).to be_empty
+        expect(query.text).to eq("Nyan cat")
+
+        expect(query.filters).to eq(
+          Invidious::Search::Filters.new(
+            duration: Invidious::Search::Filters::Duration::Long
+          )
+        )
+      end
+    {% end %}
 
     it "parses query with both URL params and legacy filters" do
       query = described_class.new(

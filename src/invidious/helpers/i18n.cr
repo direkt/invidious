@@ -187,12 +187,7 @@ module I18n
   end
 
   def translate_bool(locale : String?, translation : Bool)
-    case translation
-    when true
-      return self.translate(locale, "Yes")
-    when false
-      return self.translate(locale, "No")
-    end
+    self.translate(locale, translation ? "Yes" : "No")
   end
 
   def locale_is_rtl?(locale : String?)

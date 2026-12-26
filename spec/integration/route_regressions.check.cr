@@ -5,6 +5,7 @@ require "../config_helper"
 require "../../src/invidious/recommendations"
 require "../parsers_helper"
 require "../../src/invidious/user/user"
+require "../../src/invidious/user/cookies"
 require "../../src/invidious/user/converters"
 require "../../src/invidious/database/*"
 require "../../src/invidious/database/migrations/*"
@@ -200,6 +201,48 @@ module PlaylistControls
   end
 end
 
+module Invidious::Routes::VideoPlayback
+  CONFIG = Config.from_yaml("invidious_companion: [{}]")
+
+  module Companion
+    def self.client(&)
+      raise "Unexpected n transform"
+    end
+  end
+
+  COMPANION_POOL = Companion
+
+  class SegmentClient
+    def head(url, headers)
+      HTTP::Client::Response.new(200)
+    end
+
+    def get(url, headers, &)
+      status = URI.parse(url).query_params["sq"].to_i
+      yield HTTP::Client::Response.new(status, body_io: IO::Memory.new("segment"))
+    end
+
+    def close
+    end
+  end
+
+  def self.make_client(host, region, *, force_resolve, force_youtube_headers = false)
+    SegmentClient.new
+  end
+end
+
+module Invidious::Channel::Tabs
+  module YoutubeAPI
+    def self.browse(*, continuation)
+      continuation
+    end
+  end
+
+  def self.extract_items(token : String, author, ucid)
+    {[token], token == "second" ? "third" : "second"}
+  end
+end
+
 private def account_post(path, user, token, fields = {} of String => String)
   headers = HTTP::Headers{"Content-Type" => "application/x-www-form-urlencoded"}
   fields["csrf_token"] = token if token
@@ -221,6 +264,77 @@ Spectator.describe "Route regressions" do
     PG_DB.exec("CREATE SCHEMA public")
     Invidious::Database::Migrator.new(PG_DB).migrate
   end
+
+  it "sets each preference checkbox only for on" do
+    user = route_user("checkbox@example.test")
+    IV::Database::Users.insert(user)
+    keys = %w[video_loop annotations annotations_subscribed sponsor_block sponsor_block_auto_skip
+      preload autoplay continue continue_autoplay listen local watch_history use_watch_history_for_recommendations
+      extend_desc vr_mode save_player_pos show_nick related_videos automatic_instance_redirect thin_mode
+      latest_only unseen_only notifications_only search_privacy]
+    # Alternate adjacent fields to catch mixing up two checkbox names.
+    values = {"on", "off", "true", nil}
+    values.size.times do |index|
+      fields = {} of String => String
+      keys.each_with_index do |key, i|
+        input = values[(i + index) % values.size]
+        fields[key] = input if input
+      end
+      env = account_post("preferences", user, nil, fields)
+      IV::Routes::PreferencesRoute.update(env)
+      saved = JSON.parse(IV::Database::Users.select(email: user.email).not_nil!.preferences.to_json)
+      keys.each { |key| expect(saved[key].as_bool).to eq(fields[key]? == "on") }
+    end
+  end
+
+  it "preserves repeated playback parameters in path then query order" do
+    env = route_env("/videoplayback/id/one%2Btwo/id/three/mime/video/mp4/file/seg.ts?id=4&id=5&lang=en&lang=ar")
+    IV::Routes::VideoPlayback.get_video_playback_greedy(env)
+    params = URI.parse(env.response.headers["Location"]).query_params
+    expect(params.fetch_all("id")).to eq(["one+two", "three", "4", "5"])
+    expect(params.fetch_all("lang")).to eq(["en", "ar"])
+    expect(params["mime"]).to eq("video/mp4")
+    expect(params["path"]).to eq(env.request.path)
+  end
+
+  it "returns live segment status for streamed data and empty errors" do
+    {206, 404}.each do |status|
+      env = route_env("/videoplayback?host=video.googlevideo.com&sq=#{status}")
+      output = IO::Memory.new
+      env.response.output = output
+      IV::Routes::VideoPlayback.get_video_playback(env)
+      expect(env.response.status_code).to eq(status)
+      expect(output.to_s).to eq(status == 206 ? "segment" : "")
+    end
+  end
+
+  it "reverses arrow positions and directions for RTL numeric and continuation navigation" do
+    pagination = IV::Frontend::Pagination
+    back = %(<i class="icon ion-ios-arrow-back"></i>&nbsp;&nbsp;)
+    forward = %(&nbsp;&nbsp;<i class="icon ion-ios-arrow-forward"></i>)
+    {"en-US", "ar"}.each do |locale|
+      numeric = pagination.nav_numeric(locale, base_url: "/search", current_page: 3)
+      cursor = pagination.nav_ctoken(locale, base_url: "/videos", ctoken: "more", first_page: false, params: URI::Params.new)
+      previous = I18n.translate(locale, "Previous page")
+      first = I18n.translate(locale, "First page")
+      following = I18n.translate(locale, "Next page")
+      expect(numeric).to contain(locale == "ar" ? previous + forward : back + previous)
+      expect(cursor).to contain(locale == "ar" ? first + forward : back + first)
+      {numeric, cursor}.each { |html| expect(html).to contain(locale == "ar" ? back + following : following + forward) }
+      expect(numeric).to contain(%(href="/search?page=2"))
+      expect(cursor).to contain(%(href="/videos?continuation=more"))
+    end
+  end
+
+  {% for tab in %w[videos livestreams] %}
+    it "uses the requested sort for initial {{ tab.id }} and honors later continuation tokens" do
+      channel = AboutChannel.new("UCtest", "Example", false, "", "", nil, "", "", 0_i64, 0, Time.utc, true, nil, [] of String, [] of String, [] of String, false, false)
+      tabs = IV::Channel::Tabs
+      popular, _ = tabs.get_{{ tab.id }}(channel, sort_by: "popular")
+      expect(tabs.get_60_{{ tab.id }}(channel, sort_by: "popular")).to eq({popular + ["second"], "third"})
+      expect(tabs.get_60_{{ tab.id }}(channel, continuation: "resume", sort_by: "popular")).to eq({["resume", "second"], "third"})
+    end
+  {% end %}
 
   it "links the crash report to the repository's GitHub issue form" do
     html = Errors.error_template_helper(route_env("/watch"), 500, Exception.new("oops"))

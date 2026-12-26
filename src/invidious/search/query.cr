@@ -26,14 +26,8 @@ module Invidious::Search
     # Flag that indicates if the smart search features have been disabled.
     @inhibit_ssf : Bool = false
 
-    # Return true if @raw_query is either `nil` or empty
-    private def empty_raw_query?
-      return @raw_query.empty?
-    end
-
-    # Same as `empty_raw_query?`, but named for external use
     def empty?
-      return self.empty_raw_query?
+      @raw_query.empty?
     end
 
     # Getter for the query string.
@@ -71,7 +65,7 @@ module Invidious::Search
       @page = params["page"]?.try &.to_i? || 1
 
       # NOTE: maybe raise in the future?
-      return if self.empty_raw_query?
+      return if empty?
 
       case @type
       when .channel?
@@ -117,7 +111,7 @@ module Invidious::Search
     def process(user : Invidious::User? = nil) : Array(SearchItem) | Array(ChannelVideo)
       items = [] of SearchItem
 
-      return items if self.empty_raw_query?
+      return items if empty?
 
       case @type
       when .regular?, .playlist?

@@ -3,59 +3,17 @@ require "uri"
 module Invidious::Frontend::Pagination
   extend self
 
-  private def first_page(str : String::Builder, locale : String?, url : String)
+  private def page_link(str : String::Builder, locale : String?, url : String, label : String, *, forward : Bool)
     str << %(<a href=") << url << %(" class="pure-button pure-button-secondary">)
-
-    if I18n.locale_is_rtl?(locale)
-      # Inverted arrow ("first" points to the right)
-      str << I18n.translate(locale, "First page")
+    if forward != I18n.locale_is_rtl?(locale)
+      str << I18n.translate(locale, label)
       str << "&nbsp;&nbsp;"
       str << %(<i class="icon ion-ios-arrow-forward"></i>)
     else
-      # Regular arrow ("first" points to the left)
       str << %(<i class="icon ion-ios-arrow-back"></i>)
       str << "&nbsp;&nbsp;"
-      str << I18n.translate(locale, "First page")
+      str << I18n.translate(locale, label)
     end
-
-    str << "</a>"
-  end
-
-  private def previous_page(str : String::Builder, locale : String?, url : String)
-    # Link
-    str << %(<a href=") << url << %(" class="pure-button pure-button-secondary">)
-
-    if I18n.locale_is_rtl?(locale)
-      # Inverted arrow ("previous" points to the right)
-      str << I18n.translate(locale, "Previous page")
-      str << "&nbsp;&nbsp;"
-      str << %(<i class="icon ion-ios-arrow-forward"></i>)
-    else
-      # Regular arrow ("previous" points to the left)
-      str << %(<i class="icon ion-ios-arrow-back"></i>)
-      str << "&nbsp;&nbsp;"
-      str << I18n.translate(locale, "Previous page")
-    end
-
-    str << "</a>"
-  end
-
-  private def next_page(str : String::Builder, locale : String?, url : String)
-    # Link
-    str << %(<a href=") << url << %(" class="pure-button pure-button-secondary">)
-
-    if I18n.locale_is_rtl?(locale)
-      # Inverted arrow ("next" points to the left)
-      str << %(<i class="icon ion-ios-arrow-back"></i>)
-      str << "&nbsp;&nbsp;"
-      str << I18n.translate(locale, "Next page")
-    else
-      # Regular arrow ("next" points to the right)
-      str << I18n.translate(locale, "Next page")
-      str << "&nbsp;&nbsp;"
-      str << %(<i class="icon ion-ios-arrow-forward"></i>)
-    end
-
     str << "</a>"
   end
 
@@ -70,7 +28,7 @@ module Invidious::Frontend::Pagination
         params_prev = URI::Params{"page" => (current_page - 1).to_s}
         url_prev = HttpServer::Utils.add_params_to_url(base_url, params_prev)
 
-        self.previous_page(str, locale, url_prev.to_s)
+        page_link(str, locale, url_prev.to_s, "Previous page", forward: false)
       end
 
       str << %(</div>\n)
@@ -80,7 +38,7 @@ module Invidious::Frontend::Pagination
         params_next = URI::Params{"page" => (current_page + 1).to_s}
         url_next = HttpServer::Utils.add_params_to_url(base_url, params_next)
 
-        self.next_page(str, locale, url_next.to_s)
+        page_link(str, locale, url_next.to_s, "Next page", forward: true)
       end
 
       str << %(</div>\n)
@@ -98,7 +56,7 @@ module Invidious::Frontend::Pagination
       str << %(<div class="page-prev-container flex-left">)
 
       if !first_page
-        self.first_page(str, locale, base_url.to_s)
+        page_link(str, locale, base_url.to_s, "First page", forward: false)
       end
 
       str << %(</div>\n)
@@ -109,7 +67,7 @@ module Invidious::Frontend::Pagination
         params["continuation"] = ctoken
         url_next = HttpServer::Utils.add_params_to_url(base_url, params)
 
-        self.next_page(str, locale, url_next.to_s)
+        page_link(str, locale, url_next.to_s, "Next page", forward: true)
       end
 
       str << %(</div>\n)

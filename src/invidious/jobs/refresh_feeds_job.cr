@@ -16,9 +16,8 @@ class Invidious::Jobs::RefreshFeedsJob < Invidious::Jobs::BaseJob
           view_name = "subscriptions_#{sha256(email)}"
 
           if active_fibers >= max_fibers
-            if active_channel.receive
-              active_fibers -= 1
-            end
+            active_channel.receive
+            active_fibers -= 1
           end
 
           active_fibers += 1

@@ -114,11 +114,7 @@ module Invidious::Channels::Community
                 published_text = post["publishedTimeText"]["runs"][0]["text"].as_s
                 published = decode_date(published_text.rchop(" (edited)"))
 
-                if published_text.includes?(" (edited)")
-                  json.field "isEdited", true
-                else
-                  json.field "isEdited", false
-                end
+                json.field "isEdited", published_text.includes?(" (edited)")
 
                 like_count = post["actionButtons"]["commentActionButtonsRenderer"]["likeButton"]["toggleButtonRenderer"]["accessibilityData"]["accessibilityData"]["label"]
                   .try &.as_s.gsub(/\D/, "").to_i? || 0

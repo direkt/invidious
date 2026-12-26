@@ -40,3 +40,24 @@ Spectator.describe Invidious::Routes::API::V1::Misc do
     expect(result["videos"].as_a).to be_empty
   end
 end
+
+module Invidious::Playlists::Playlists::YoutubeAPI
+  def self.browse(id, *, params)
+    label = id.ends_with?("podcast") ? "episodes" : "videos"
+    JSON.parse(<<-JSON)
+      {"sidebar":{"playlistSidebarRenderer":{"items":[{"playlistSidebarPrimaryInfoRenderer":{
+        "stats":[{"simpleText":"1,234 #{label}"},{"runs":[{"text":"9,876 views"}]}]
+      }}]}}}
+      JSON
+  end
+end
+
+Spectator.describe Invidious::Playlists::Playlists do
+  it "keeps playlist and podcast item counts separate from views" do
+    %w[PLvideos PLpodcast].each do |id|
+      playlist = described_class.fetch_playlist(id)
+      expect(playlist.video_count).to eq(1234)
+      expect(playlist.views).to eq(9876)
+    end
+  end
+end

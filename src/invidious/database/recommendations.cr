@@ -289,16 +289,8 @@ module Invidious::Database
     property generation : String = ""
     property updated : Time
 
-    @[DB::Field(converter: Invidious::Database::RecommendationFeedCacheRecord::VideosConverter)]
+    @[DB::Field(converter: Invidious::Database::RecommendationSnapshotRecord::VideosConverter)]
     property items : Array(Invidious::Recommendations::Video)
-
-    module VideosConverter
-      def self.from_rs(rs) : Array(Invidious::Recommendations::Video)
-        JSON.parse(rs.read(String)).as_a.map do |item|
-          Invidious::Recommendations::Video.from_json(item.to_json)
-        end
-      end
-    end
   end
 end
 

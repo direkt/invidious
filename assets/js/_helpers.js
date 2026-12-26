@@ -40,6 +40,17 @@ if (!window.hasOwnProperty('HTMLDetailsElement') && !window.hasOwnProperty('mock
 }
 
 window.helpers = window.helpers || {
+    addPlaybackParams: function (url, video_data) {
+        if (video_data.params.autoplay || video_data.params.continue_autoplay)
+            url.searchParams.set('autoplay', '1');
+        if (video_data.params.listen !== video_data.preferences.listen)
+            url.searchParams.set('listen', video_data.params.listen);
+        if (video_data.params.speed !== video_data.preferences.speed)
+            url.searchParams.set('speed', video_data.params.speed);
+        if (video_data.params.local !== video_data.preferences.local)
+            url.searchParams.set('local', video_data.params.local);
+    },
+
     /**
      * https://en.wikipedia.org/wiki/Clamping_(graphics)
      * @param {Number} num Source number

@@ -24,10 +24,9 @@ class Invidious::Jobs::RefreshChannelsJob < Invidious::Jobs::BaseJob
 
             if active_fibers >= max_fibers
               LOGGER.trace("RefreshChannelsJob: Fiber limit reached, waiting...")
-              if active_channel.receive
-                LOGGER.trace("RefreshChannelsJob: Fiber limit ok, continuing")
-                active_fibers -= 1
-              end
+              active_channel.receive
+              LOGGER.trace("RefreshChannelsJob: Fiber limit ok, continuing")
+              active_fibers -= 1
             end
 
             LOGGER.debug("RefreshChannelsJob: #{id} : Spawning fiber")

@@ -158,3 +158,76 @@ test('live SABR videos do not record or save progress', () => {
     assert.equal(requests.length, 0);
     assert.equal(storage.continue_watching, undefined);
 });
+
+function navigation(file, data) {
+    const {context, elements, listener, requests} = page(data);
+    const {xhr} = context.helpers;
+    delete context.helpers;
+    Object.assign(context, {NodeList: class {}, HTMLDetailsElement: class {}});
+    vm.runInNewContext(script('_helpers.js'), context);
+    context.helpers.xhr = xhr;
+    context.video_data = data;
+    context.player = {on: context.addEventListener};
+    context.spinnerHTMLwithHR = '';
+    elements.playlist = {};
+    elements.next = {parentNode: {parentNode: {}}};
+    let comments = 0;
+    context.get_youtube_comments = () => comments++;
+    let destination;
+    context.location.assign = url => { destination = url; };
+    vm.runInNewContext(script(file), context);
+    listener.load();
+    if (data.plid) requests[0][3].on200({nextVideo: 'next', index: 2});
+    if (listener.ended) listener.ended();
+    return {destination, comments};
+}
+
+test('embed and watch advance with playback overrides and the right playlist context', () => {
+    const data = {
+        id: 'id', preferences: {listen: false, speed: 1, local: true},
+        params: {continue_autoplay: true, listen: true, speed: 1.5, local: false, comments: []},
+    };
+    const flags = 'autoplay=1&listen=true&speed=1.5&local=false';
+    for (const [file, url] of [['embed.js', '/embed/next?'], ['watch.js', '/watch?v=next&']]) {
+        assert.equal(navigation(file, {...data, plid: 'PL1'}).destination, url + 'list=PL1&index=2&' + flags);
+        assert.equal(navigation(file, {...data, plid: 'RD1'}).destination, url + 'list=RD1&' + flags);
+    }
+    assert.equal(navigation('embed.js', {...data, video_series: ['next', 'a', 'b']}).destination,
+        '/embed/next?' + flags + '&playlist=a%2Cb');
+    assert.equal(navigation('watch.js', {...data, play_next: true, next_video: 'next'}).destination,
+        '/watch?v=next&' + flags + '&continue=1');
+    assert.equal(navigation('embed.js', {preferences: {}, params: {}, video_series: ['next']}).destination, '/embed/next');
+});
+
+test('watch requests enabled YouTube comments once for the first two slots only', () => {
+    const count = (comments, comments_enabled = true) =>
+        navigation('watch.js', {params: {comments}, comments_enabled}).comments;
+    assert.equal(count(['youtube', 'youtube']), 1);
+    assert.equal(count(['', 'youtube']), 1);
+    assert.equal(count(['', '', 'youtube']), 0);
+    assert.equal(count(['youtube'], false), 0);
+});
+
+test('SABR media keys follow keyboard playback and seek limits on the current player', () => {
+    const video = {paused: true, currentTime: 8, duration: 10,
+        play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; }};
+    const context = {video, instance: {}};
+    vm.runInNewContext(script('sabr_player.js').replace('function handleKeydown(e)', `
+        globalThis.press = handleKeydown;
+        player = instance;
+        videoElement = video;
+        function handleKeydown(e)`), context);
+    assert.equal(context.SABRPlayer.getPlayer(), context.instance);
+    const press = key => context.press({key, preventDefault() {}});
+    for (const key of ['k', 'MediaPlayPause', ' ']) {
+        press(key);
+        assert.equal(video.paused, false);
+        press(key);
+        assert.equal(video.paused, true);
+    }
+    for (const [key, expected] of [['MediaFastForward', 10], ['ArrowLeft', 5], ['MediaRewind', 0],
+        ['ArrowRight', 5], ['MediaTrackPrevious', 0], ['MediaRewind', 0]]) {
+        press(key);
+        assert.equal(video.currentTime, expected, key);
+    }
+});

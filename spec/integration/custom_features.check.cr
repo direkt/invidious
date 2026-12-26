@@ -1,6 +1,8 @@
 # Run explicitly against a disposable pgvector database named invidious_review:
 # INVIDIOUS_TEST_DATABASE_URL=postgres://.../invidious_review crystal spec spec/integration/custom_features.check.cr
 require "digest/md5"
+# Match the server's DB drivers. Crystal 1.17 cannot narrow nested DB::ResultSet loops with pg alone.
+require "sqlite3"
 require "../parsers_helper"
 require "athena-negotiation"
 require "../config_helper"
@@ -654,10 +656,132 @@ Spectator.describe "Semantic creator diversity" do
   end
 end
 
+module Invidious::Recommendations
+  def self.review_discovery_queries(user)
+    seeds = Invidious::Database::RecommendationSeeds.select_recent(user.email)
+    merge_unique_queries(discovery_queries(seeds), subscription_discovery_queries(user, 4))
+  end
+end
+
+# Stop periodic workers after one pass. Keep actual fibers, queries and writes,
+# replacing only upstream calls.
+class ReviewCycleDone < Exception
+end
+
+module ReviewSingleCycle
+  def sleep(interval : Time::Span)
+    raise ReviewCycleDone.new
+  end
+end
+
+class Invidious::Jobs::RefreshFeedsJob
+  include ReviewSingleCycle
+end
+
+class Invidious::Jobs::RefreshChannelsJob
+  include ReviewSingleCycle
+end
+
+module Invidious::Channels::Channels
+  def self.fetch_channel(ucid : String, pull_all_videos : Bool, stats : FetchChannelStats)
+    InvidiousChannel.new({id: ucid, author: "refreshed #{ucid}", updated: Time.utc, deleted: false, subscribed: nil})
+  end
+end
+
+class Invidious::Jobs::SubscribeToFeedsJob
+  include ReviewSingleCycle
+  getter requested = [] of String
+  getter peak = 0
+  @active = 0
+
+  def subscribe_pubsub(topic, key)
+    @active += 1
+    @peak = {@peak, @active}.max
+    Fiber.yield
+    @active -= 1
+    @requested << topic
+    HTTP::Client::Response.new(204)
+  end
+end
+
+Spectator.describe "Background refresh workers" do
+  it "processes more than one slot of channels, subscriptions and user feeds" do
+    reset_review_database
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    previous = {CONFIG.channel_threads, CONFIG.feed_threads, CONFIG.use_pubsub_feeds}
+    begin
+      CONFIG.channel_threads = 1
+      CONFIG.feed_threads = 1
+      CONFIG.use_pubsub_feeds = 1
+      ids = %w[one two three]
+      ids.each do |id|
+        PG_DB.exec("INSERT INTO channels (id) VALUES ($1)", id)
+        user = review_user
+        user.email = "#{id}@example.test"
+        user.feed_needs_update = true
+        Invidious::Database::Users.insert(user)
+      end
+      subscriptions = Invidious::Jobs::SubscribeToFeedsJob.new(PG_DB, HMAC_KEY)
+      expect { subscriptions.begin }.to raise_error(ReviewCycleDone)
+      expect { Invidious::Jobs::RefreshChannelsJob.new(PG_DB).begin }.to raise_error(ReviewCycleDone)
+      expect { Invidious::Jobs::RefreshFeedsJob.new(PG_DB).begin }.to raise_error(ReviewCycleDone)
+      # Each cycle can still have its final worker running at the sleep boundary.
+      deadline = Time.monotonic + 5.seconds
+      while Time.monotonic < deadline
+        break if subscriptions.requested.size > 1 &&
+                 PG_DB.query_one("SELECT count(*) FROM channels WHERE author IS NULL", as: Int64) == 0 &&
+                 PG_DB.query_one("SELECT count(*) FROM users WHERE feed_needs_update", as: Int64) == 0
+        sleep 10.milliseconds
+      end
+      # This tests slot reuse. The existing nested query_all/each skips one row.
+      expect(subscriptions.requested.uniq.size).to be > 1
+      expect(subscriptions.peak).to eq(1)
+      expect(PG_DB.query_all("SELECT author FROM channels ORDER BY id", as: String)).to eq(ids.sort.map { |id| "refreshed #{id}" })
+      expect(PG_DB.query_one("SELECT count(*) FROM users WHERE NOT feed_needs_update", as: Int64)).to eq(3_i64)
+    ensure
+      CONFIG.channel_threads, CONFIG.feed_threads, CONFIG.use_pubsub_feeds = previous
+    end
+  end
+end
+
 Spectator.describe "Personalized recommendation data" do
   before_each do
     reset_review_database
     Invidious::Database::Migrator.new(PG_DB).migrate
+  end
+
+  it "preserves seed priority and drops duplicate topics when merging subscription searches" do
+    user = review_user
+    Invidious::Database::RecommendationSeeds.upsert(user.email, "seed", "Ocean currents", nil, nil)
+    PG_DB.exec("INSERT INTO channel_videos (id, ucid, title) VALUES ('a','channel-a','Ocean currents'),('b','channel-b','Solar storms')")
+    queries = Invidious::Recommendations.review_discovery_queries(user)
+    expect(queries.map { |q| {q[:query], q[:seed_video_id], q[:seed_title]} }).to eq([
+      {"ocean currents", "seed", "Ocean currents"}, {"solar storms", "", "Solar storms"},
+    ])
+  end
+
+  it "loads ordered video metadata from both snapshots and saved feeds" do
+    items = [recommendation_test_item(2), recommendation_test_item(1)]
+    snapshots = Invidious::Database::VideoRecommendations
+    feeds = Invidious::Database::RecommendationCaches
+    snapshots.upsert("source", items)
+    feeds.upsert("viewer", "hash", items)
+    expect(snapshots.select(["source"]).first.recommendations.to_json).to eq(items.to_json)
+    expect(feeds.select("viewer").not_nil!.items.to_json).to eq(items.to_json)
+  end
+
+  it "imports integer watch timestamps and falls back to now for missing or invalid values" do
+    user = review_user
+    before = Time.utc.to_unix
+    Invidious::User::Import.from_invidious(user, %({"recommendation_history":[
+      {"videoId":"known","watchedAt":1670000000},
+      {"videoId":"missing"},{"videoId":"null","watchedAt":null},{"videoId":"invalid","watchedAt":"yesterday"}
+    ]}))
+    times = Invidious::Database::RecommendationSeeds.select_recent(user.email).to_h { |seed| {seed.video_id, seed.watched_at.to_unix} }
+    expect(times["known"]).to eq(1670000000_i64)
+    %w[missing null invalid].each do |id|
+      expect((before..Time.utc.to_unix).includes?(times[id])).to be_true
+    end
   end
 
   it "scrubs old catalog rows and prevents watch metadata from returning through any source" do

@@ -1312,12 +1312,16 @@ var SABRPlayer = (function () {
     switch (e.key) {
       case ' ':
       case 'k':
+      case 'MediaPlayPause':
         if (videoElement.paused) videoElement.play().catch(function () {}); else videoElement.pause();
         break;
       case 'ArrowLeft':
+      case 'MediaRewind':
+      case 'MediaTrackPrevious':
         videoElement.currentTime = Math.max(0, videoElement.currentTime - 5);
         break;
       case 'ArrowRight':
+      case 'MediaFastForward':
         videoElement.currentTime = Math.min(dur, videoElement.currentTime + 5);
         break;
       case 'j':
@@ -1373,9 +1377,6 @@ var SABRPlayer = (function () {
         changeCaptionStyle('fontOpacity', CAPTION_TEXT_OPACITIES, 1, 1, true);
         break;
       // Media keys
-      case 'MediaPlayPause':
-        if (videoElement.paused) videoElement.play().catch(function () {}); else videoElement.pause();
-        break;
       case 'MediaPlay':
         videoElement.play().catch(function () {});
         break;
@@ -1385,13 +1386,6 @@ var SABRPlayer = (function () {
       case 'MediaStop':
         videoElement.pause();
         videoElement.currentTime = 0;
-        break;
-      case 'MediaFastForward':
-        videoElement.currentTime = Math.min(dur, videoElement.currentTime + 5);
-        break;
-      case 'MediaRewind':
-      case 'MediaTrackPrevious':
-        videoElement.currentTime = Math.max(0, videoElement.currentTime - 5);
         break;
       default:
         // number keys 0-9 -> seek to that fraction of the video
@@ -1890,13 +1884,12 @@ var SABRPlayer = (function () {
     sabrManifest = null;
   }
 
-  function getPlayerInstance() { return player; }
   function getVideoElement() { return videoElement; }
 
   return {
     loadVideo: loadVideo,
     dispose: dispose,
-    getPlayer: getPlayerInstance,
+    getPlayer: getPlayer,
     getVideoElement: getVideoElement,
     setMessages: setMessages,
     createErrorDisplay: createErrorDisplay,

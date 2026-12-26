@@ -244,11 +244,7 @@ class Config
     when Bool
       return disabled
     when Array
-      if disabled.includes? option
-        return true
-      else
-        return false
-      end
+      return disabled.includes?(option)
     else
       return false
     end

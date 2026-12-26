@@ -21,6 +21,11 @@ Spectator.describe "Playback timestamps" do
 end
 
 Spectator.describe I18n do
+  it "translates both boolean values" do
+    expect(I18n.translate_bool("fr", true)).to eq("Oui")
+    expect(I18n.translate_bool("fr", false)).to eq("Non")
+  end
+
   it "preserves count formatting when the translation falls back to English" do
     I18n::LOCALES["test"] = {} of String => JSON::Any
     begin

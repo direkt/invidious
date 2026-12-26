@@ -220,12 +220,10 @@ module Invidious::Routes::VideoPlayback
           sleep 250.milliseconds
         end
 
+        env.response.status_code = response_status
         if response_bytes > 0
-          env.response.status_code = response_status
           segment_data.seek(0)
           IO.copy(segment_data, env.response)
-        else
-          env.response.status_code = response_status
         end
       rescue
       end
@@ -414,19 +412,11 @@ module Invidious::Routes::VideoPlayback
       key, value = pair
       value = URI.decode_www_form(value)
 
-      if raw_params[key]?
-        raw_params[key] << value
-      else
-        raw_params[key] = [value]
-      end
+      (raw_params[key] ||= [] of String) << value
     end
 
     env.params.query.each do |key, value|
-      if raw_params[key]?
-        raw_params[key] << value
-      else
-        raw_params[key] = [value]
-      end
+      (raw_params[key] ||= [] of String) << value
     end
 
     if request_path.includes?("/file/seg.ts")

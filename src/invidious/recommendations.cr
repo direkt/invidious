@@ -669,9 +669,11 @@ module Invidious::Recommendations
     retained.each { |candidate| candidates[candidate.item.id] = candidate }
   end
 
+  private alias DiscoveryQuery = NamedTuple(query: String, seed_video_id: String, seed_title: String)
+
   private def merge_unique_queries(
-    existing : Array(NamedTuple(query: String, seed_video_id: String, seed_title: String, seed_index: Int32)),
-    extra : Array(NamedTuple(query: String, seed_video_id: String, seed_title: String, seed_index: Int32)),
+    existing : Array(DiscoveryQuery),
+    extra : Array(DiscoveryQuery),
   )
     seen = Hash(String, Bool).new(false)
     existing.each { |q| seen[q[:query]] = true }
@@ -715,7 +717,7 @@ module Invidious::Recommendations
   end
 
   private def subscription_discovery_queries(user : Invidious::User, limit : Int32)
-    queries = [] of NamedTuple(query: String, seed_video_id: String, seed_title: String, seed_index: Int32)
+    queries = [] of DiscoveryQuery
     return queries if limit <= 0 || user.subscriptions.empty?
 
     titles = PG_DB.query_all(
@@ -734,7 +736,6 @@ module Invidious::Recommendations
         query:         topic_query,
         seed_video_id: "",
         seed_title:    title,
-        seed_index:    queries.size,
       }
       seen[topic_query] = true
 
@@ -744,14 +745,14 @@ module Invidious::Recommendations
     queries
   rescue ex
     LOGGER.warn("recommendations.subscription_discovery_queries failed (#{ex.class})")
-    [] of NamedTuple(query: String, seed_video_id: String, seed_title: String, seed_index: Int32)
+    [] of DiscoveryQuery
   end
 
   private def discovery_queries(seeds : Array(Invidious::Database::RecommendationSeedRecord))
-    queries = [] of NamedTuple(query: String, seed_video_id: String, seed_title: String, seed_index: Int32)
+    queries = [] of DiscoveryQuery
     seen = Hash(String, Bool).new(false)
 
-    seeds.each_with_index do |seed, seed_index|
+    seeds.each do |seed|
       topic_query = discovery_query_from_seed(seed)
       next unless topic_query
       next if seen[topic_query]
@@ -760,7 +761,6 @@ module Invidious::Recommendations
         query:         topic_query,
         seed_video_id: seed.video_id,
         seed_title:    seed.video_title,
-        seed_index:    seed_index,
       }
       seen[topic_query] = true
 

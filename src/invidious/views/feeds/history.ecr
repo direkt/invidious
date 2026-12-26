@@ -18,14 +18,7 @@
     </div>
 </div>
 
-<script id="watched_data" type="application/json">
-<%=
-{
-    "csrf_token" => URI.encode_www_form(env.get?("csrf_token").try &.as(String) || "")
-}.to_pretty_json
-%>
-</script>
-<script src="/js/watched_widget.js"></script>
+<%= rendered "components/watched_widget" %>
 
 <div class="pure-g">
     <% watched.each do |item| %>

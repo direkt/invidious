@@ -1,8 +1,4 @@
-require "../spec_helper"
-require "../../src/invidious/jobs/base_job"
-require "../../src/invidious/jobs.cr"
-require "../../src/invidious/jobs/*"
-require "../../src/invidious/config"
+require "../config_helper"
 
 TEST_CONFIG = Config.from_yaml(<<-YAML)
   default_user_preferences:
@@ -33,5 +29,20 @@ Spectator.describe "Config default sponsor block settings" do
       "music_offtopic",
       "preview",
     ])
+  end
+end
+
+Spectator.describe Config do
+  it "distinguishes a proxy blocklist from the global switch" do
+    previous = CONFIG.disable_proxy
+    begin
+      CONFIG.disable_proxy = ["livestreams"]
+      expect(CONFIG.disabled?("livestreams")).to be_true
+      expect(CONFIG.disabled?("dash")).to be_false
+      CONFIG.disable_proxy = true
+      expect(CONFIG.disabled?("dash")).to be_true
+    ensure
+      CONFIG.disable_proxy = previous
+    end
   end
 end

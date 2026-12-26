@@ -1,12 +1,4 @@
-<%
-	search_privacy = preferences.search_privacy
-%>
-
-<% if search_privacy %>
-<form class="pure-form" action="/search" method="post">
-<% else %>
-<form class="pure-form" action="/search" method="get">
-<% end %>
+<form class="pure-form" action="/search" method="<%= preferences.search_privacy ? "post" : "get" %>">
 	<fieldset>
 		<input type="search" id="searchbox" autocorrect="off"
 		autocapitalize="none" spellcheck="false" <% if autofocus %>autofocus<% end %>

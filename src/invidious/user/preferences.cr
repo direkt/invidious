@@ -244,11 +244,7 @@ struct Preferences
     MAX_ENTRY_BYTES = 100
 
     def self.to_json(value : Array(String), json : JSON::Builder)
-      json.array do
-        value.each do |element|
-          json.string element
-        end
-      end
+      StringToArray.to_json(value, json)
     end
 
     def self.from_json(value : JSON::PullParser) : Array(String)
@@ -264,11 +260,7 @@ struct Preferences
     end
 
     def self.to_yaml(value : Array(String), yaml : YAML::Nodes::Builder)
-      yaml.sequence do
-        value.each do |element|
-          yaml.scalar element
-        end
-      end
+      StringToArray.to_yaml(value, yaml)
     end
 
     def self.from_yaml(ctx : YAML::ParseContext, node : YAML::Nodes::Node) : Array(String)

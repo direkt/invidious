@@ -8,6 +8,7 @@ require "../src/invidious/channels/*"
 require "../src/invidious/videos/caption"
 require "../src/invidious/videos"
 require "../src/invidious/playlists"
+require "../src/invidious/playlists/mixes"
 require "../src/invidious/search/ctoken"
 require "spectator"
 

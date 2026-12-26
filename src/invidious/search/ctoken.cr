@@ -2,11 +2,7 @@ module Invidious::Search::CToken
   extend self
 
   def produce_channel_search_continuation(ucid, query, page)
-    if page <= 1
-      idx = 0_i64
-    else
-      idx = 30_i64 * (page - 1)
-    end
+    idx = pagination_offset(page, 30)
 
     object = {
       "80226972:embedded" => {

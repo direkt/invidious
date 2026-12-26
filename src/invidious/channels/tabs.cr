@@ -33,13 +33,7 @@ module Invidious::Channel::Tabs
   end
 
   def get_60_videos(channel : AboutChannel, *, continuation : String? = nil, sort_by = "newest")
-    if continuation.nil?
-      # Fetch the first "page" of video
-      items, next_continuation = get_videos(channel, sort_by: sort_by)
-    else
-      # Fetch a "page" of videos using the given continuation token
-      items, next_continuation = get_videos(channel, continuation: continuation)
-    end
+    items, next_continuation = get_videos(channel, sort_by: sort_by, continuation: continuation)
 
     # If there is more to load, then load a second "page"
     # and replace the previous continuation token
@@ -81,13 +75,7 @@ module Invidious::Channel::Tabs
   end
 
   def get_60_livestreams(channel : AboutChannel, *, continuation : String? = nil, sort_by = "newest")
-    if continuation.nil?
-      # Fetch the first "page" of stream
-      items, next_continuation = get_livestreams(channel, sort_by: sort_by)
-    else
-      # Fetch a "page" of streams using the given continuation token
-      items, next_continuation = get_livestreams(channel, continuation: continuation)
-    end
+    items, next_continuation = get_livestreams(channel, sort_by: sort_by, continuation: continuation)
 
     # If there is more to load, then load a second "page"
     # and replace the previous continuation token

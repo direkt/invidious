@@ -42,19 +42,7 @@ module Invidious::ContentFilters
     )
   end
 
-  def blocked?(item : ChannelVideo, rules : Rules) : Bool
-    blocked?(item.title, item.author, item.ucid, rules)
-  end
-
-  def blocked?(item : SearchVideo, rules : Rules) : Bool
-    blocked?(item.title, item.author, item.ucid, rules)
-  end
-
-  def blocked?(item : Invidious::Recommendations::Video, rules : Rules) : Bool
-    blocked?(item.title, item.author, item.ucid, rules)
-  end
-
-  def blocked?(item : SearchPlaylist | PlaylistVideo | MixVideo, rules : Rules) : Bool
+  def blocked?(item : ChannelVideo | SearchVideo | Invidious::Recommendations::Video | SearchPlaylist | PlaylistVideo | MixVideo, rules : Rules) : Bool
     blocked?(item.title, item.author, item.ucid, rules)
   end
 

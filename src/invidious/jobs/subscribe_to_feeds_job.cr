@@ -20,9 +20,8 @@ class Invidious::Jobs::SubscribeToFeedsJob < Invidious::Jobs::BaseJob
           ucid = rs.read(String)
 
           if active_fibers >= max_fibers.as(Int32)
-            if active_channel.receive
-              active_fibers -= 1
-            end
+            active_channel.receive
+            active_fibers -= 1
           end
 
           active_fibers += 1

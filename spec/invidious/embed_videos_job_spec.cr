@@ -10,6 +10,7 @@ require "../../src/invidious/jobs/embed_videos_job"
 
 # Stands in for the database calls the job makes.
 module Invidious::Database::VideoEmbeddings
+  class_property job_spec_fingerprint = ""
   class_property job_spec_queue = 0
   class_property job_spec_scans = 0
 
@@ -19,6 +20,7 @@ module Invidious::Database::VideoEmbeddings
   end
 
   def self.upsert(video_id : String, text_fingerprint : String, embedding : Array(Float32))
+    self.job_spec_fingerprint = text_fingerprint
     self.job_spec_queue -= 1
   end
 
@@ -49,6 +51,7 @@ end
 # Runs one cycle. Returns the wait, the queue scans and the videos left.
 private def run_embed_job(queue, embedder_down = false)
   db = Invidious::Database::VideoEmbeddings
+  db.job_spec_fingerprint = ""
   db.job_spec_queue = queue
   db.job_spec_scans = 0
   CONFIG.embedder_job_batch_limit = 4
@@ -63,6 +66,11 @@ private def run_embed_job(queue, embedder_down = false)
 end
 
 Spectator.describe Invidious::Jobs::EmbedVideosJob do
+  it "stores the same MD5 fingerprint as the database pending query" do
+    run_embed_job(1)
+    expect(Invidious::Database::VideoEmbeddings.job_spec_fingerprint).to eq("1cb251ec0d568de6a929b520c4aed8d1")
+  end
+
   it "waits ten minutes when the queue is empty" do
     expect(run_embed_job(0)).to eq({10.minutes, 1, 0})
   end

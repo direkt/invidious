@@ -48,7 +48,7 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
               total_skipped += 1
               next
             end
-            fingerprint = text_fingerprint(entry.text)
+            fingerprint = Digest::MD5.hexdigest(entry.text)
             begin
               Invidious::Database::VideoEmbeddings.upsert(entry.video_id, fingerprint, vector)
               total_embedded += 1
@@ -79,10 +79,6 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
                       end
       sleep sleep_seconds.seconds
     end
-  end
-
-  private def text_fingerprint(text : String) : String
-    Digest::MD5.hexdigest(text)
   end
 
   private def request_embeddings(texts : Array(String)) : Array(Array(Float32))

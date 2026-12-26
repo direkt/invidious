@@ -1,4 +1,5 @@
 require "../../config_helper"
+require "../../../src/invidious/database/recommendations"
 
 USER_PREFERENCES_CONFIG = Config.from_yaml(File.read("config/config.example.yml"))
 
@@ -44,6 +45,33 @@ Spectator.describe "Preferences sponsor block settings" do
 end
 
 Spectator.describe "Content filter preferences" do
+  it "writes channel and phrase lists as ordered string sequences in YAML and JSON" do
+    preferences = Preferences.from_json(%({"blocked_channels":["Tom & Jerry","123"],"blocked_phrases":["true","A: B"]}))
+    [Preferences.from_yaml(preferences.to_yaml), Preferences.from_json(preferences.to_json)].each do |restored|
+      expect(restored.blocked_channels).to eq(["Tom & Jerry", "123"])
+      expect(restored.blocked_phrases).to eq(["true", "A: B"])
+    end
+  end
+
+  it "matches channel IDs, names and phrases across video and playlist results" do
+    filters = Invidious::ContentFilters
+    common = {id: "id", title: "Ocean tides", author: "Science", ucid: "UCchannel", length_seconds: 120, published: Time.utc}
+    items = [
+      ChannelVideo.new(common.merge(updated: Time.utc, live_now: false, premiere_timestamp: nil, views: nil, is_short: false)),
+      SearchVideo.new(common.merge(views: 0_i64, description_html: "", premiere_timestamp: nil, author_verified: false, author_thumbnail: nil, badges: VideoBadges::None)),
+      Invidious::Recommendations::Video.new(common[:id], common[:title], common[:author], common[:ucid]),
+      SearchPlaylist.new(common.merge(video_count: 0, videos: [] of SearchPlaylistVideo, thumbnail: nil, author_verified: false)),
+      PlaylistVideo.new(common.merge(plid: "PL", index: 0_i64, live_now: false)),
+      MixVideo.new(common.merge(rdid: "RD", index: 0)),
+    ]
+    %w[ucchannel SCIENCE].each do |channel|
+      rules = filters.compile(Preferences.from_json({blocked_channels: [channel]}.to_json))
+      expect(filters.filter(items, rules)).to be_empty
+    end
+    expect(filters.filter(items, filters.compile(Preferences.from_json(%({"blocked_phrases":["TIDE"]}))))).to be_empty
+    expect(filters.filter(items, filters.compile(Preferences.from_json(%({"blocked_channels":["Ocean"]}))))).to eq(items)
+  end
+
   it "preserves literal punctuation through repeated JSON round trips" do
     preferences = Preferences.from_json({
       "blocked_channels" => ["Tom & Jerry", "<Channel>"],

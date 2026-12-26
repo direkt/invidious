@@ -112,13 +112,7 @@ struct Invidious::User
         seeds = recommendation_history.compact_map do |item|
           video_id = item["videoId"]?.try &.as_s?
           title = item["title"]?.try &.as_s? || ""
-          watched_at = item["watchedAt"]?.try do |value|
-            begin
-              value.as_i64
-            rescue
-              nil
-            end
-          end || Time.utc.to_unix
+          watched_at = item["watchedAt"]?.try(&.as_i64?) || Time.utc.to_unix
           locale = item["locale"]?.try &.as_s?
           region = item["region"]?.try &.as_s?
 

@@ -165,8 +165,7 @@ module Invidious::Search
           #
         when "feature", "features"
           next if operators.size != 2
-          features = parse_features(operators[1].split(','))
-          filters.features = features if !features.nil?
+          filters.features = parse_features(operators[1].split(','))
           #
         when "sort"
           next if operators.size != 2

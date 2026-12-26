@@ -13,25 +13,11 @@ module Invidious::Routes::PreferencesRoute
   def self.update(env)
     referer = get_referer(env)
 
-    video_loop = env.params.body["video_loop"]?.try &.as(String)
-    video_loop ||= "off"
-    video_loop = video_loop == "on"
-
-    annotations = env.params.body["annotations"]?.try &.as(String)
-    annotations ||= "off"
-    annotations = annotations == "on"
-
-    annotations_subscribed = env.params.body["annotations_subscribed"]?.try &.as(String)
-    annotations_subscribed ||= "off"
-    annotations_subscribed = annotations_subscribed == "on"
-
-    sponsor_block = env.params.body["sponsor_block"]?.try &.as(String)
-    sponsor_block ||= "off"
-    sponsor_block = sponsor_block == "on"
-
-    sponsor_block_auto_skip = env.params.body["sponsor_block_auto_skip"]?.try &.as(String)
-    sponsor_block_auto_skip ||= "off"
-    sponsor_block_auto_skip = sponsor_block_auto_skip == "on"
+    video_loop = env.params.body["video_loop"]? == "on"
+    annotations = env.params.body["annotations"]? == "on"
+    annotations_subscribed = env.params.body["annotations_subscribed"]? == "on"
+    sponsor_block = env.params.body["sponsor_block"]? == "on"
+    sponsor_block_auto_skip = env.params.body["sponsor_block_auto_skip"]? == "on"
 
     sponsor_block_categories = [] of String
     {"sponsor", "intro", "outro", "interaction", "selfpromo", "music_offtopic", "preview", "filler"}.each do |category|
@@ -39,40 +25,18 @@ module Invidious::Routes::PreferencesRoute
       sponsor_block_categories << category if checked == "on"
     end
 
-    preload = env.params.body["preload"]?.try &.as(String)
-    preload ||= "off"
-    preload = preload == "on"
-
-    autoplay = env.params.body["autoplay"]?.try &.as(String)
-    autoplay ||= "off"
-    autoplay = autoplay == "on"
-
-    continue = env.params.body["continue"]?.try &.as(String)
-    continue ||= "off"
-    continue = continue == "on"
-
-    continue_autoplay = env.params.body["continue_autoplay"]?.try &.as(String)
-    continue_autoplay ||= "off"
-    continue_autoplay = continue_autoplay == "on"
-
-    listen = env.params.body["listen"]?.try &.as(String)
-    listen ||= "off"
-    listen = listen == "on"
-
-    local = env.params.body["local"]?.try &.as(String)
-    local ||= "off"
-    local = local == "on"
+    preload = env.params.body["preload"]? == "on"
+    autoplay = env.params.body["autoplay"]? == "on"
+    continue = env.params.body["continue"]? == "on"
+    continue_autoplay = env.params.body["continue_autoplay"]? == "on"
+    listen = env.params.body["listen"]? == "on"
+    local = env.params.body["local"]? == "on"
 
     blocked_channels = Preferences::StringToList.from_text(env.params.body["blocked_channels"]?.try &.as(String))
     blocked_phrases = Preferences::StringToList.from_text(env.params.body["blocked_phrases"]?.try &.as(String))
 
-    watch_history = env.params.body["watch_history"]?.try &.as(String)
-    watch_history ||= "off"
-    watch_history = watch_history == "on"
-
-    use_watch_history_for_recommendations = env.params.body["use_watch_history_for_recommendations"]?.try &.as(String)
-    use_watch_history_for_recommendations ||= "off"
-    use_watch_history_for_recommendations = use_watch_history_for_recommendations == "on"
+    watch_history = env.params.body["watch_history"]? == "on"
+    use_watch_history_for_recommendations = env.params.body["use_watch_history_for_recommendations"]? == "on"
 
     speed = env.params.body["speed"]?.try &.as(String).to_f32?
     speed ||= CONFIG.default_user_preferences.speed
@@ -116,21 +80,10 @@ module Invidious::Routes::PreferencesRoute
     volume = env.params.body["volume"]?.try &.as(String).to_i?
     volume ||= CONFIG.default_user_preferences.volume
 
-    extend_desc = env.params.body["extend_desc"]?.try &.as(String)
-    extend_desc ||= "off"
-    extend_desc = extend_desc == "on"
-
-    vr_mode = env.params.body["vr_mode"]?.try &.as(String)
-    vr_mode ||= "off"
-    vr_mode = vr_mode == "on"
-
-    save_player_pos = env.params.body["save_player_pos"]?.try &.as(String)
-    save_player_pos ||= "off"
-    save_player_pos = save_player_pos == "on"
-
-    show_nick = env.params.body["show_nick"]?.try &.as(String)
-    show_nick ||= "off"
-    show_nick = show_nick == "on"
+    extend_desc = env.params.body["extend_desc"]? == "on"
+    vr_mode = env.params.body["vr_mode"]? == "on"
+    save_player_pos = env.params.body["save_player_pos"]? == "on"
+    show_nick = env.params.body["show_nick"]? == "on"
 
     comments = [] of String
     2.times do |i|
@@ -142,9 +95,7 @@ module Invidious::Routes::PreferencesRoute
       captions << (env.params.body["captions[#{i}]"]?.try &.as(String) || CONFIG.default_user_preferences.captions[i])
     end
 
-    related_videos = env.params.body["related_videos"]?.try &.as(String)
-    related_videos ||= "off"
-    related_videos = related_videos == "on"
+    related_videos = env.params.body["related_videos"]? == "on"
 
     default_home = env.params.body["default_home"]?.try &.as(String) || CONFIG.default_user_preferences.default_home
 
@@ -156,9 +107,7 @@ module Invidious::Routes::PreferencesRoute
       end
     end
 
-    automatic_instance_redirect = env.params.body["automatic_instance_redirect"]?.try &.as(String)
-    automatic_instance_redirect ||= "off"
-    automatic_instance_redirect = automatic_instance_redirect == "on"
+    automatic_instance_redirect = env.params.body["automatic_instance_redirect"]? == "on"
 
     region = env.params.body["region"]?.try &.as(String)
 
@@ -168,9 +117,7 @@ module Invidious::Routes::PreferencesRoute
     dark_mode = env.params.body["dark_mode"]?.try &.as(String)
     dark_mode ||= CONFIG.default_user_preferences.dark_mode
 
-    thin_mode = env.params.body["thin_mode"]?.try &.as(String)
-    thin_mode ||= "off"
-    thin_mode = thin_mode == "on"
+    thin_mode = env.params.body["thin_mode"]? == "on"
 
     max_results = env.params.body["max_results"]?.try &.as(String).to_i?
     max_results ||= CONFIG.default_user_preferences.max_results
@@ -178,26 +125,16 @@ module Invidious::Routes::PreferencesRoute
     sort = env.params.body["sort"]?.try &.as(String)
     sort ||= CONFIG.default_user_preferences.sort
 
-    latest_only = env.params.body["latest_only"]?.try &.as(String)
-    latest_only ||= "off"
-    latest_only = latest_only == "on"
-
-    unseen_only = env.params.body["unseen_only"]?.try &.as(String)
-    unseen_only ||= "off"
-    unseen_only = unseen_only == "on"
-
-    notifications_only = env.params.body["notifications_only"]?.try &.as(String)
-    notifications_only ||= "off"
-    notifications_only = notifications_only == "on"
+    latest_only = env.params.body["latest_only"]? == "on"
+    unseen_only = env.params.body["unseen_only"]? == "on"
+    notifications_only = env.params.body["notifications_only"]? == "on"
 
     shorts_threshold = env.params.body["shorts_threshold"]?.try &.as(String).to_i?
     shorts_threshold ||= CONFIG.default_user_preferences.shorts_threshold
 
     default_playlist = env.params.body["default_playlist"]?.try &.as(String)
 
-    search_privacy = env.params.body["search_privacy"]?.try &.as(String)
-    search_privacy ||= "off"
-    search_privacy = search_privacy == "on"
+    search_privacy = env.params.body["search_privacy"]? == "on"
 
     # Convert to JSON and back again to take advantage of converters used for compatibility
     preferences = Preferences.from_json({

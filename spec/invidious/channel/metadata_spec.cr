@@ -59,5 +59,9 @@ Spectator.describe Invidious::Channels::Community do
     expect(post["commentId"].as_s).to eq("post")
     expect(post["authorId"].as_s).to eq("")
     expect(post["authorIsChannelOwner"].as_bool).to be_false
+    expect(post["isEdited"].as_bool).to be_false
+    edited = JSON.parse(thread.to_json.sub("1 day ago", "1 day ago (edited)"))
+    result = described_class.extract_channel_community([edited], ucid: "test", locale: "en-US", format: "json", thin_mode: false)
+    expect(JSON.parse(result)["comments"][0]["isEdited"].as_bool).to be_true
   end
 end
