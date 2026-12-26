@@ -60,7 +60,7 @@ module Errors
     url_switch = "https://redirect.invidious.io" + env.request.resource
 
     url_new_issue = "https://github.com/iv-org/invidious/issues/new"
-    url_new_issue += "?labels=bug&template=bug_report.md&title="
+    url_new_issue += "?labels=bug&template=bug_report.yml&title="
     url_new_issue += URI.encode_www_form("[Bug] " + issue_title)
 
     error_message = <<-END_HTML
@@ -191,7 +191,8 @@ module Errors
     locale = env.get("preferences").as(Preferences).locale
 
     if request_path.starts_with?("/search") || request_path.starts_with?("/watch") ||
-       request_path.starts_with?("/channel") || request_path.starts_with?("/playlist?list=PL")
+       request_path.starts_with?("/channel") || (request_path == "/playlist" && env.params.query["list"]?.try(&.starts_with?("PL")))
+      resource = HTML.escape(env.request.resource)
       next_steps_text = I18n.translate(locale, "next_steps_error_message")
       refresh = I18n.translate(locale, "next_steps_error_message_refresh")
       go_to_youtube = I18n.translate(locale, "next_steps_error_message_go_to_youtube")
@@ -201,13 +202,13 @@ module Errors
         <p style="margin-bottom: 4px;">#{next_steps_text}</p>
         <ul>
           <li>
-            <a href="#{env.request.resource}">#{refresh}</a>
+            <a href="#{resource}">#{refresh}</a>
           </li>
           <li>
             <a href="/redirect?referer=#{env.get("current_page")}">#{switch_instance}</a>
           </li>
           <li>
-            <a rel="noreferrer noopener" href="https://www.youtube.com#{env.request.resource}">#{go_to_youtube}</a>
+            <a rel="noreferrer noopener" href="https://www.youtube.com#{resource}">#{go_to_youtube}</a>
           </li>
         </ul>
         END_HTML

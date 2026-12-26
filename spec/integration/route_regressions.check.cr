@@ -12,6 +12,7 @@ require "../../src/invidious/routes/api/v1/*"
 require "../../src/invidious/routes/*"
 
 alias IV = Invidious
+SOFTWARE = {"version" => "test", "branch" => "test"}
 HMAC_KEY = "route-tests"
 add_context_storage_type(Preferences)
 add_context_storage_type(Invidious::User)
@@ -34,6 +35,7 @@ private def route_env(path, user = route_user, method = "GET", body = nil)
   env.set("user", user)
   env.set("preferences", user.preferences)
   env.set("sid", "test-session")
+  env.set("current_page", URI.encode_www_form(path))
   env
 end
 
@@ -55,9 +57,26 @@ module Invidious::Routes::Playlists
 end
 
 module Errors
-  def self.error_template_helper(env : HTTP::Server::Context, status : Int32, error : Exception | String)
-    env.response.status_code = status
-    error.to_s
+  macro templated(name)
+    rendered {{ name }}
+  end
+end
+
+module Invidious::Routes::Account
+  macro templated(name)
+    rendered {{ name }}
+  end
+end
+
+module Invidious::Routes::Search
+  macro templated(name)
+    page_nav_html
+  end
+end
+
+module Invidious::Search::Hashtag
+  def self.fetch_hashtag(hashtag, page)
+    [] of String
   end
 end
 
@@ -185,6 +204,50 @@ Spectator.describe "Route regressions" do
     PG_DB.exec("CREATE SCHEMA public")
     Invidious::Database::Migrator.new(PG_DB).migrate
   end
+
+  it "links the crash report to the repository's GitHub issue form" do
+    html = Errors.error_template_helper(route_env("/watch"), 500, Exception.new("oops"))
+    url = XML.parse_html(html).xpath_string("string(//a[starts-with(@href,'https://github.com/iv-org/invidious/issues/new')]/@href)")
+    template = URI.parse(url).query_params["template"]
+    expect(File.file?(File.join(".github/ISSUE_TEMPLATE", template))).to be_true
+  end
+
+  it "offers next steps for YouTube playlists even when list is not the first query parameter" do
+    path = "/playlist?index=2&list=PLexternal"
+    html = Errors.error_redirect_helper(route_env(path))
+    expect(html).to contain(%(href="https://www.youtube.com/playlist?index=2&amp;list=PLexternal"))
+    expect(Errors.error_redirect_helper(route_env("/playlist?list=IVlocal"))).to eq("")
+  end
+
+  it "rejects malformed hashtag pages" do
+    env = route_env("/hashtag/music?page=invalid")
+    env.params.url["hashtag"] = "music"
+    Invidious::Routes::Search.hashtag(env)
+    expect(env.response.status_code).to eq(400)
+  end
+
+  it "rejects hashtag pages whose cursor would overflow" do
+    env = route_env("/hashtag/music?page=2147483647")
+    env.params.url["hashtag"] = "music"
+    Invidious::Routes::Search.hashtag(env)
+    expect(env.response.status_code).to eq(400)
+  end
+
+  it "retains valid hashtag page numbers" do
+    env = route_env("/hashtag/music?page=3")
+    env.params.url["hashtag"] = "music"
+    expect(Invidious::Routes::Search.hashtag(env)).to contain("/hashtag/music?page=2")
+  end
+
+  {% for action in %w[clear_watch_history clear_recommendation_data delete_account] %}
+    it "preserves the local return link when cancelling {{ action.id }}" do
+      path = "/preferences?tab=data&lang=en"
+      env = route_env("/{{ action.id }}?referer=#{URI.encode_www_form(path)}")
+      html = Invidious::Routes::Account.get_{{ action.gsub(/watch_|_account/, "").id }}(env).to_s
+      expect(html).to contain(%(href="/preferences?tab=data&amp;lang=en"))
+      expect(html).to contain(%(action="/{{ action.id }}?referer=#{URI.encode_www_form(path)}"))
+    end
+  {% end %}
 
   it "tracks saved playlists separately for each viewer, including pre-upgrade rows" do
     alice = route_user("alice@example.test")

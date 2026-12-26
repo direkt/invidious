@@ -51,7 +51,7 @@
         var icon = btn.querySelector('i.icon');
         if (icon) {
             icon.classList.toggle('ion-md-bookmark', saved);
-            icon.classList.toggle('ion-md-bookmark-outline', !saved);
+            icon.classList.toggle('ion-md-time', !saved);
         }
         var label = btn.getAttribute(saved ? 'data-label-saved' : 'data-label-save');
         if (label) btn.setAttribute('title', label);

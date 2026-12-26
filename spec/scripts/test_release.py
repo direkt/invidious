@@ -2,6 +2,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -47,3 +48,27 @@ class ReleaseTests(unittest.TestCase):
         published = re.search(r'"(\d+):3000"', compose).group(1)
         default = re.search(r'external_port: \$\{INVIDIOUS_PUBLIC_PORT:-(\d+)\}', compose).group(1)
         self.assertEqual(default, published)
+
+    def test_offline_dry_run(self):
+        for key, prs in [("", []), ("", [{"title": "Test fix", "number": 13}]),
+                         ("unused", [{"title": "Test fix", "number": 13}])]:
+            with self.subTest(key=key, prs=prs), tempfile.TemporaryDirectory() as directory:
+                shard = Path(directory) / "shard.yml"
+                changelog = Path(directory) / "CHANGELOG.md"
+                source = Path(directory) / "prs.json"
+                shard.write_text("version: 2.20000101.0-dev\n")
+                changelog.write_text("# CHANGELOG\n")
+                source.write_text(json.dumps(prs))
+                args = ["create-release.py", "--dry-run", "--pr-json", str(source), "--repo", "owner/project"]
+                with patch("sys.argv", args), patch.dict("os.environ", OPENAI_API_KEY=key), \
+                        patch.object(release, "SHARD_FILE", shard), patch.object(release, "CHANGELOG_FILE", changelog), \
+                        patch.object(release, "run", return_value="") as run, \
+                        patch.object(release, "call_llm", side_effect=AssertionError("offline request")):
+                    release.main()
+                self.assertTrue(all(call.args[0][:2] == ["git", "tag"] for call in run.call_args_list))
+                self.assertNotIn("-dev", shard.read_text())
+                notes = changelog.read_text()
+                if prs:
+                    self.assertIn("Test fix (https://github.com/owner/project/pull/13", notes)
+                else:
+                    self.assertIn("No pull requests", notes)

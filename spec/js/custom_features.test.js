@@ -75,7 +75,7 @@ test('subscription-group confirmation submits only after acceptance', () => {
 });
 
 test('SponsorBlock respects empty category selections and does not duplicate skip listeners', () => {
-    const listeners = new Map();
+    const listeners = {};
     const seeks = [];
     const context = {
         video_data: {id: 'dQw4w9WgXcQ', sponsor_block: true, sponsor_block_auto_skip: true, sponsor_block_categories: []},
@@ -84,8 +84,8 @@ test('SponsorBlock respects empty category selections and does not duplicate ski
         player: {
             currentTime: time => time === undefined ? 15 : seeks.push(time),
             duration: () => 100,
-            on: (event, fn) => { if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event).add(fn); },
-            off: (event, fn) => { if (listeners.has(event)) listeners.get(event).delete(fn); },
+            on: (event, fn) => { (listeners[event] ||= []).push(fn); },
+            off: (event, fn) => { listeners[event] = (listeners[event] || []).filter(listener => listener !== fn); },
         },
         helpers: {xhr: (_method, _url, _options, callbacks) => callbacks.on200([
             {category: 'intro', segment: [10, 20]},
@@ -101,7 +101,8 @@ test('SponsorBlock respects empty category selections and does not duplicate ski
     context.setupSponsorBlock();
     context.sponsorBlockTimeUpdate();
     assert.deepEqual(seeks, [20]);
-    assert.equal(listeners.get('timeupdate').size, 1);
+    assert.deepEqual(listeners.timeupdate, [context.sponsorBlockTimeUpdate]);
+    assert.deepEqual(listeners.seeking, [context.sponsorBlockSeeking]);
 });
 
 test('SponsorBlock does not loop on a segment that ends past the video duration', () => {
@@ -392,4 +393,46 @@ test('changing the Must Watch channel submits the feed filter', () => {
     assert.equal(submissions, 0);
     channel.dispatchEvent(new Event('change'));
     assert.equal(submissions, 1);
+});
+
+const view = name => fs.readFileSync(path.join(__dirname, '../../src/invidious/views', name), 'utf8');
+
+test('watch pages share the release-versioned playlist widget with playlist pages', () => {
+    const widget = page => view(page).match(/src="(\/js\/playlist_widget\.js[^"]+)"/)[1];
+    assert.equal(widget('watch.ecr'), widget('playlist.ecr'));
+});
+
+test('Watch Later buttons use visible, distinct bundled icons before and after saving', () => {
+    const css = fs.readFileSync(path.join(__dirname, '../../assets/css/ionicons.min.css'), 'utf8');
+    let entries = [];
+    const buttons = ['watch.ecr', 'components/item.ecr'].map(page => {
+        const glyph = view(page).match(/data-watch-later-id=[\s\S]*?<i class="icon ([^"]+)"/)[1];
+        const classes = new Set([glyph]);
+        return {
+            glyph, classes,
+            getAttribute: name => name === 'data-watch-later-id' ? 'example' : null,
+            setAttribute() {},
+            querySelector: () => ({classList: {toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name)}}),
+        };
+    });
+    const context = {
+        window: {},
+        document: {getElementById: () => null, querySelectorAll: () => buttons, addEventListener() {}},
+        helpers: {storage: {get: () => entries}},
+    };
+    vm.runInNewContext(script('watch_later.js'), context);
+    for (const button of buttons) {
+        assert.deepEqual([...button.classes], [button.glyph]);
+        assert.ok(css.includes('.' + button.glyph + ':before{content:'), button.glyph);
+    }
+    entries = [{id: 'example'}];
+    context.window.InvidiousWatchLater.refresh();
+    for (const button of buttons) {
+        assert.equal(button.classes.size, 1);
+        assert.ok(!button.classes.has(button.glyph));
+        assert.ok(css.includes('.' + [...button.classes][0] + ':before{content:'));
+    }
+    entries = [];
+    context.window.InvidiousWatchLater.refresh();
+    for (const button of buttons) assert.deepEqual([...button.classes], [button.glyph]);
 });

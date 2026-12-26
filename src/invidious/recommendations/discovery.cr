@@ -31,7 +31,7 @@ module Invidious::Recommendations
               videos = fetch.call
               Invidious::Database::RecommendationCandidates.upsert(videos)
               @@mutex.synchronize do
-                @@entries.shift if @@entries.size >= 128
+                @@entries.shift if @@entries.size >= 128 && !@@entries.has_key?(key)
                 @@entries[key] = Entry.new(Time.utc, videos)
               end
             rescue ex

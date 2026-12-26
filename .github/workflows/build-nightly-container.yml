@@ -6,7 +6,7 @@ on:
       - "master"
     paths-ignore:
       - "*.md"
-      - LICENCE
+      - LICENSE
       - TRANSLATION
       - invidious.service
       - .git*

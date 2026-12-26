@@ -488,7 +488,7 @@ module YoutubeAPI
   #
   def resolve_url(url : String, client_config : ClientConfig? = nil)
     data = {
-      "context" => self.make_context(nil),
+      "context" => self.make_context(client_config),
       "url"     => url,
     }
 

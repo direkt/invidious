@@ -1027,7 +1027,7 @@ default_user_preferences:
   #latest_only: false
 
   ##
-  ## Enable/Disable user subscriptions desktop notifications.
+  ## Show only videos with notifications in the subscriptions feed.
   ##
   ## Accepted values: true, false
   ## Default: false

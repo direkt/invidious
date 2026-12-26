@@ -3,11 +3,8 @@ require "../spec_helper"
 Spectator.describe "Helper" do
   describe "#append_query_param" do
     it "adds query params to URLs without existing query" do
-      result = Invidious::Helpers.append_query_param("/watch?v=3sGEMMcI8Co", "local", "true")
-      parsed = URI.parse(result)
-
-      expect(parsed.query_params["local"]).to eq("true")
-      expect(parsed.query_params["v"]).to eq("3sGEMMcI8Co")
+      result = Invidious::Helpers.append_query_param("/watch", "local", "true")
+      expect(result).to eq("/watch?local=true")
     end
 
     it "adds query param while preserving existing params" do

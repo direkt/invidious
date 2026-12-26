@@ -226,7 +226,7 @@ we're going to need to do it here in order to allow for translations.
                         data-label-save="<%= HTML.escape(I18n.translate(locale, "Save to watch later")) %>"
                         data-label-saved="<%= HTML.escape(I18n.translate(locale, "Saved for later")) %>"
                         aria-pressed="false">
-                    <i class="icon ion-md-bookmark-outline"></i>&nbsp;<%= I18n.translate(locale, "Watch later") %>
+                    <i class="icon ion-md-time"></i>&nbsp;<%= I18n.translate(locale, "Watch later") %>
                 </button>
             </p>
 
@@ -277,7 +277,7 @@ we're going to need to do it here in order to allow for translations.
                     }.to_pretty_json
                     %>
                     </script>
-                    <script src="/js/playlist_widget.js?v=<%= Time.utc.to_unix_ms %>"></script>
+                    <script src="/js/playlist_widget.js?v=<%= ASSET_COMMIT %>"></script>
                 <% end %>
             <% end %>
 

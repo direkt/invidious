@@ -86,3 +86,37 @@ class ToolingTests(unittest.TestCase):
             docker = workflow.split("uses: docker/setup-buildx")[0]
             checkout = docker.rsplit("uses: actions/checkout", 1)[-1]
             self.assertIn("submodules: true", checkout, name)
+
+    def test_codeowners_paths_exist(self):
+        for line in (ROOT / ".github/CODEOWNERS").read_text().splitlines():
+            if line.strip() and not line.startswith("#"):
+                pattern = line.split()[0].lstrip("/")
+                with self.subTest(pattern=pattern):
+                    self.assertTrue(any(ROOT.glob(pattern)))
+
+    def test_workflows_ignore_license_only_changes(self):
+        for workflow in ("ci.yml", "build-nightly-container.yml"):
+            with self.subTest(workflow=workflow):
+                text = (ROOT / ".github/workflows" / workflow).read_text()
+                ignored = text.split("paths-ignore:", 1)[1].split("\n\n", 1)[0]
+                self.assertIn("- LICENSE", [line.strip() for line in ignored.splitlines()])
+
+    def test_notifications_only_describes_a_feed_filter(self):
+        example = (ROOT / "config/config.example.yml").read_text()
+        description = example.split("#notifications_only:", 1)[0].rsplit("\n\n", 1)[1]
+        self.assertRegex(description.lower(), r"\bfeed\b")
+        self.assertNotIn("desktop", description.lower())
+
+    def test_distclean_removes_dependencies_and_caches_under_sh(self):
+        home = self.work / "mock home"
+        targets = [self.work / "lib", home / ".cache/crystal", home / ".cache/shards"]
+        for path in targets:
+            path.mkdir(parents=True)
+        sentinel = self.work / "libs"
+        sentinel.mkdir()
+        subprocess.run(
+            ["make", "-f", ROOT / "Makefile", "SHELL=/bin/sh", "distclean"],
+            cwd=self.work, env={**os.environ, "HOME": str(home)}, check=True,
+        )
+        self.assertEqual([path for path in targets if path.exists()], [])
+        self.assertTrue(sentinel.is_dir())

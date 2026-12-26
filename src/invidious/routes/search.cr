@@ -99,13 +99,13 @@ module Invidious::Routes::Search
       return Errors.error_template(400, "Invalid request")
     end
 
-    page = env.params.query["page"]?
-    if page.nil?
-      page = 1
-    else
-      page = Math.max(1, page.to_i)
-      env.params.query.delete_all("page")
+    page = (env.params.query["page"]? || "1").to_i?
+    # Hashtag continuations use an Int32 offset of 60 items per page.
+    if page.nil? || page > Int32::MAX // 60 + 1
+      return Errors.error_template(400, "Invalid request")
     end
+    page = Math.max(1, page)
+    env.params.query.delete_all("page")
 
     begin
       items = Invidious::Search::Hashtag.fetch_hashtag(hashtag, page)

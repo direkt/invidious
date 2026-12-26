@@ -71,6 +71,13 @@ Spectator.describe "Custom database features" do
     reset_review_database
   end
 
+  it "inspects columns on the supplied connection, including transaction-local tables" do
+    PG_DB.transaction do |tx|
+      tx.connection.exec("CREATE TEMP TABLE local_columns (visible text) ON COMMIT DROP")
+      expect(Invidious::Database.get_column_array(tx.connection, "local_columns")).to eq(["visible"])
+    end
+  end
+
   it "repairs playlist schema without rewriting legacy ownership before migration" do
     Invidious::Database::Migrator.new(PG_DB).migrate
     PG_DB.exec("DROP TABLE playlist_subscriptions")
@@ -443,8 +450,48 @@ private def recommendation_test_embedding(index : Int32, axis : Int32 = 0)
   Invidious::Database::VideoEmbeddings.upsert(recommendation_test_item(index).id, "test", vector)
 end
 
+module Invidious::Recommendations::Discovery
+  # Run queued refreshes synchronously so eviction assertions need no sleeps.
+  def self.with_full_cache(&)
+    entries, queue, started = @@entries, @@queue, @@started
+    @@entries = Hash(String, Entry).new
+    @@queue = ::Channel(Proc(Nil)).new(1)
+    @@started = true
+    128.times { |i| @@entries[i.to_s] = Entry.new(Time.utc - 1.hour, Videos.new) }
+    begin
+      yield @@entries
+    ensure
+      @@entries, @@queue, @@started = entries, queue, started
+    end
+  end
+
+  def self.refresh(key)
+    cached(key) { Videos.new }
+    select
+    when task = @@queue.receive
+      task.call
+    else
+      raise "No discovery refresh queued"
+    end
+  end
+end
+
 Spectator.describe "Recommendation discovery persistence" do
   before_each { reset_review_database }
+
+  it "evicts the first entry only when adding a new key at capacity" do
+    cache = Invidious::Recommendations::Discovery
+    cache.with_full_cache do |entries|
+      stale = entries["127"]
+      cache.refresh("127")
+      expect(entries["127"]).not_to eq(stale)
+      expect(entries.has_key?("0")).to be_true
+      cache.refresh("new")
+      expect(entries.has_key?("0")).to be_false
+      expect(entries.has_key?("new")).to be_true
+      expect(entries.size).to eq(128)
+    end
+  end
 
   it "migrates prior channel-removal choices to hard blocks without affecting boosts" do
     migrator = Invidious::Database::Migrator.new(PG_DB)

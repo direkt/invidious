@@ -32,9 +32,9 @@ Manual usage:
   OPENAI_BASE_URL=https://api.openai.com/v1 \
     ./scripts/create-release.py --model gpt-4o
 
-Requirements: python3, git, and the GitHub CLI (`gh`) authenticated (or
-GH_TOKEN set). Only OPENAI_API_KEY is mandatory (skippable with --dry-run
-combined with --pr-json for offline testing).
+Requirements: python3, git, authenticated GitHub CLI (`gh`) and OPENAI_API_KEY.
+For offline testing use --dry-run --pr-json prs.json. This only needs Python
+and a local Git checkout. It includes the supplied PR list and skips the LLM.
 """
 
 import argparse
@@ -395,13 +395,14 @@ def main():
     parser.add_argument("--repo", default=None,
                         help="owner/repo (default: autodetect)")
     parser.add_argument("--pr-json", default=None,
-                        help="read PR list from a JSON file instead of gh")
+                        help="read a JSON PR list instead of gh (offline with --dry-run)")
     parser.add_argument("--dry-run", action="store_true",
                         help="edit files only; no branch/commit/push/PR")
     args = parser.parse_args()
 
+    offline = args.dry_run and bool(args.pr_json)
     api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
+    if not offline and not api_key:
         die("OPENAI_API_KEY is not set")
 
     repo = detect_repo(args.repo)
@@ -412,7 +413,10 @@ def main():
           file=sys.stderr)
 
     prs = collect_prs(repo, prev, args.pr_json)
-    prose = generate_prose(prs, version, args.base_url, api_key, args.model)
+    if offline and prs:
+        prose = "### Wrap-up\n\nSummary omitted for offline dry run."
+    else:
+        prose = generate_prose(prs, version, args.base_url, api_key, args.model)
 
     entry_body = prose
     pr_list = format_pr_list(prs, repo)

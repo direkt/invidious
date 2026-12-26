@@ -73,11 +73,11 @@ verify:
 # -----------------------
 
 clean:
-	rm invidious
+	rm -f invidious
 
 distclean: clean
-	rm -rf libs
-	rm -rf ~/.cache/{crystal,shards}
+	rm -rf lib
+	rm -rf "$${HOME:?}/.cache/crystal" "$${HOME:?}/.cache/shards"
 
 
 # -----------------------
