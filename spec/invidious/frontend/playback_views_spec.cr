@@ -32,7 +32,7 @@ private module PlaybackViews
 
   macro rendered(component)
     {% unless {"components/feed_menu", "components/item"}.includes?(component) %}
-      ECR.render("src/invidious/views/{{component.id}}.ecr")
+      ECR.render("src/invidious/views/{{ component.id }}.ecr")
     {% end %}
   end
 

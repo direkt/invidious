@@ -773,10 +773,12 @@ Spectator.describe "Personalized recommendation data" do
   it "imports integer watch timestamps and falls back to now for missing or invalid values" do
     user = review_user
     before = Time.utc.to_unix
-    Invidious::User::Import.from_invidious(user, %({"recommendation_history":[
-      {"videoId":"known","watchedAt":1670000000},
-      {"videoId":"missing"},{"videoId":"null","watchedAt":null},{"videoId":"invalid","watchedAt":"yesterday"}
-    ]}))
+    Invidious::User::Import.from_invidious(user, <<-JSON)
+      {"recommendation_history":[
+        {"videoId":"known","watchedAt":1670000000},
+        {"videoId":"missing"},{"videoId":"null","watchedAt":null},{"videoId":"invalid","watchedAt":"yesterday"}
+      ]}
+      JSON
     times = Invidious::Database::RecommendationSeeds.select_recent(user.email).to_h { |seed| {seed.video_id, seed.watched_at.to_unix} }
     expect(times["known"]).to eq(1670000000_i64)
     %w[missing null invalid].each do |id|
