@@ -1,6 +1,8 @@
 # Run only against a disposable pgvector database named invidious_review:
 # INVIDIOUS_TEST_DATABASE_URL=postgres://.../invidious_review crystal spec spec/integration/route_regressions.check.cr
+require "crypto/bcrypt/password"
 require "../config_helper"
+require "../../src/invidious/recommendations"
 require "../parsers_helper"
 require "../../src/invidious/user/user"
 require "../../src/invidious/user/converters"
@@ -198,6 +200,21 @@ module PlaylistControls
   end
 end
 
+private def account_post(path, user, token, fields = {} of String => String)
+  headers = HTTP::Headers{"Content-Type" => "application/x-www-form-urlencoded"}
+  fields["csrf_token"] = token if token
+  body = HTTP::Params.encode(fields)
+  request = HTTP::Request.new("POST", "/#{path}?referer=/preferences", headers, body)
+  env = HTTP::Server::Context.new(request, HTTP::Server::Response.new(IO::Memory.new))
+  env.set("preferences", Preferences.from_json("{}"))
+  env.set("current_page", path)
+  if user
+    env.set("user", user)
+    env.set("sid", "test-session")
+  end
+  env
+end
+
 Spectator.describe "Route regressions" do
   before_all do
     PG_DB.exec("DROP SCHEMA public CASCADE")
@@ -248,6 +265,85 @@ Spectator.describe "Route regressions" do
       expect(html).to contain(%(action="/{{ action.id }}?referer=#{URI.encode_www_form(path)}"))
     end
   {% end %}
+
+  {% for action, handler in {
+                              "change_password"           => :post_change_password,
+                              "delete_account"            => :post_delete,
+                              "clear_watch_history"       => :post_clear_history,
+                              "clear_recommendation_data" => :post_clear_recommendation_data,
+                              "authorize_token"           => :post_authorize_token,
+                            } %}
+    it "guards {{ action.id }} before running the action" do
+      path = {{ action }}
+      user = route_user("#{path}@example.test")
+      Invidious::Database::Users.insert(user)
+      IV::Database::RecommendationSeeds.upsert(user.email, "test-video", "test", nil, nil)
+
+      anonymous = account_post(path, nil, nil)
+      IV::Routes::Account.{{ handler.id }}(anonymous)
+      expect(anonymous.response.headers["Location"]).to eq("/preferences")
+
+      tokens = [nil, IV::Helpers::Tokens.generate_response("test-session", [":#{path}"], "other-key"),
+                IV::Helpers::Tokens.generate_response("other", [":#{path}"], HMAC_KEY),
+                IV::Helpers::Tokens.generate_response("test-session", [":other"], HMAC_KEY)]
+      tokens.each do |token|
+        denied = account_post(path, user, token)
+        IV::Routes::Account.{{ handler.id }}(denied)
+        expect(denied.response.status_code).to eq(400)
+      end
+      expect(IV::Database::Users.select(email: user.email).not_nil!.watched).to eq(user.watched)
+      expect(IV::Database::RecommendationSeeds.select_ids(user.email)).to eq(["test-video"])
+      expect(IV::Database::SessionIDs.select_all(user.email)).to be_empty
+
+      token = IV::Helpers::Tokens.generate_response("test-session", [":#{path}"], HMAC_KEY)
+      accepted = account_post(path, user, token)
+      {% if action == "delete_account" %}
+        PG_DB.exec("CREATE MATERIALIZED VIEW subscriptions_#{sha256(user.email)} AS SELECT 1 AS id")
+      {% end %}
+      IV::Routes::Account.{{ handler.id }}(accepted)
+      {% if action == "change_password" %}
+        expect(accepted.response.status_code).to eq(401) # No password supplied.
+      {% elsif action == "authorize_token" %}
+        expect(IV::Database::SessionIDs.select_all(user.email).size).to eq(1)
+        expect(accepted.get?("access_token")).not_to be_nil
+      {% else %}
+        expect(accepted.response.headers["Location"]).to eq("/preferences")
+        {% if action == "clear_watch_history" %}
+          expect(IV::Database::Users.select(email: user.email).not_nil!.watched).to be_empty
+        {% elsif action == "clear_recommendation_data" %}
+          expect(IV::Database::RecommendationSeeds.select_ids(user.email)).to be_empty
+        {% else %}
+          expect(IV::Database::Users.select(email: user.email)).to be_nil
+        {% end %}
+      {% end %}
+    end
+  {% end %}
+
+  it "updates the password and redirects after a verified submission" do
+    user = route_user("password@example.test")
+    user.password = Crypto::Bcrypt::Password.create("original", cost: 4).to_s
+    IV::Database::Users.insert(user)
+    token = IV::Helpers::Tokens.generate_response("test-session", [":change_password"], HMAC_KEY)
+    fields = {"password" => "original", "new_password[0]" => "new value", "new_password[1]" => "new value"}
+    env = account_post("change_password", user, token, fields)
+    IV::Routes::Account.post_change_password(env)
+    expect(env.response.headers["Location"]).to eq("/preferences")
+    stored = IV::Database::Users.select(email: user.email).not_nil!.password.not_nil!
+    expect(Crypto::Bcrypt::Password.new(stored).verify("new value")).to be_true
+  end
+
+  it "preserves the callback query when issuing a token" do
+    user = route_user("callback@example.test")
+    IV::Database::Users.insert(user)
+    token = IV::Helpers::Tokens.generate_response("test-session", [":authorize_token"], HMAC_KEY)
+    env = account_post("authorize_token", user, token, {"callbackUrl" => "https://example.test/return?state=abc"})
+    IV::Routes::Account.post_authorize_token(env)
+    location = URI.parse(env.response.headers["Location"])
+    expect(location.path).to eq("/return")
+    expect(location.query_params["state"]).to eq("abc")
+    issued = JSON.parse(URI.decode_www_form(location.query_params["token"]))
+    expect(IV::Database::SessionIDs.select_email(issued["session"].as_s)).to eq(user.email)
+  end
 
   it "tracks saved playlists separately for each viewer, including pre-upgrade rows" do
     alice = route_user("alice@example.test")

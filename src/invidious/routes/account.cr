@@ -3,6 +3,24 @@
 module Invidious::Routes::Account
   extend self
 
+  private def with_verified_account(env, &)
+    locale = env.get("preferences").as(Preferences).locale
+    referer = get_referer(env)
+    user = env.get?("user")
+    return env.redirect referer unless user
+
+    user = user.as(User)
+    sid = env.get?("sid").as(String)
+    token = env.params.body["csrf_token"]?
+    begin
+      Invidious::Helpers::Tokens.validate_request(token, sid, env.request, HMAC_KEY, locale)
+    rescue ex
+      return Errors.error_template(400, ex)
+    end
+
+    yield user, referer
+  end
+
   # -------------------
   #  Password update
   # -------------------
@@ -26,54 +44,36 @@ module Invidious::Routes::Account
   end
 
   def post_change_password(env)
-    locale = env.get("preferences").as(Preferences).locale
+    with_verified_account(env) do |user, referer|
+      password = env.params.body["password"]?
+      if password.nil? || password.empty?
+        return Errors.error_template(401, "Password is a required field")
+      end
 
-    user = env.get? "user"
-    sid = env.get? "sid"
-    referer = get_referer(env)
+      new_passwords = env.params.body.select { |k, _| k.match(/^new_password\[\d+\]$/) }.map { |_, v| v }
 
-    if !user
-      return env.redirect referer
+      if new_passwords.size <= 1 || new_passwords.uniq.size != 1
+        return Errors.error_template(400, "New passwords must match")
+      end
+
+      new_password = new_passwords.uniq[0]
+      if new_password.empty?
+        return Errors.error_template(401, "Password cannot be empty")
+      end
+
+      if new_password.bytesize > 55
+        return Errors.error_template(400, "Password cannot be longer than 55 characters")
+      end
+
+      if !Crypto::Bcrypt::Password.new(user.password.not_nil!).verify(password.byte_slice(0, 55))
+        return Errors.error_template(401, "Incorrect password")
+      end
+
+      new_password = Crypto::Bcrypt::Password.create(new_password, cost: 10)
+      Invidious::Database::Users.update_password(user, new_password.to_s)
+
+      env.redirect referer
     end
-
-    user = user.as(User)
-    sid = sid.as(String)
-    token = env.params.body["csrf_token"]?
-
-    begin
-      Invidious::Helpers::Tokens.validate_request(token, sid, env.request, HMAC_KEY, locale)
-    rescue ex
-      return Errors.error_template(400, ex)
-    end
-
-    password = env.params.body["password"]?
-    if password.nil? || password.empty?
-      return Errors.error_template(401, "Password is a required field")
-    end
-
-    new_passwords = env.params.body.select { |k, _| k.match(/^new_password\[\d+\]$/) }.map { |_, v| v }
-
-    if new_passwords.size <= 1 || new_passwords.uniq.size != 1
-      return Errors.error_template(400, "New passwords must match")
-    end
-
-    new_password = new_passwords.uniq[0]
-    if new_password.empty?
-      return Errors.error_template(401, "Password cannot be empty")
-    end
-
-    if new_password.bytesize > 55
-      return Errors.error_template(400, "Password cannot be longer than 55 characters")
-    end
-
-    if !Crypto::Bcrypt::Password.new(user.password.not_nil!).verify(password.byte_slice(0, 55))
-      return Errors.error_template(401, "Incorrect password")
-    end
-
-    new_password = Crypto::Bcrypt::Password.create(new_password, cost: 10)
-    Invidious::Database::Users.update_password(user, new_password.to_s)
-
-    env.redirect referer
   end
 
   # -------------------
@@ -99,38 +99,20 @@ module Invidious::Routes::Account
   end
 
   def post_delete(env)
-    locale = env.get("preferences").as(Preferences).locale
+    with_verified_account(env) do |user, referer|
+      view_name = "subscriptions_#{sha256(user.email)}"
+      Invidious::Recommendations.clear_user_data(user.email)
+      Invidious::Database::Users.delete(user)
+      Invidious::Database::SessionIDs.delete(email: user.email)
+      PG_DB.exec("DROP MATERIALIZED VIEW #{view_name}")
 
-    user = env.get? "user"
-    sid = env.get? "sid"
-    referer = get_referer(env)
+      env.request.cookies.each do |cookie|
+        cookie.expires = Time.utc(1990, 1, 1)
+        env.response.cookies << cookie
+      end
 
-    if !user
-      return env.redirect referer
+      env.redirect referer
     end
-
-    user = user.as(User)
-    sid = sid.as(String)
-    token = env.params.body["csrf_token"]?
-
-    begin
-      Invidious::Helpers::Tokens.validate_request(token, sid, env.request, HMAC_KEY, locale)
-    rescue ex
-      return Errors.error_template(400, ex)
-    end
-
-    view_name = "subscriptions_#{sha256(user.email)}"
-    Invidious::Recommendations.clear_user_data(user.email)
-    Invidious::Database::Users.delete(user)
-    Invidious::Database::SessionIDs.delete(email: user.email)
-    PG_DB.exec("DROP MATERIALIZED VIEW #{view_name}")
-
-    env.request.cookies.each do |cookie|
-      cookie.expires = Time.utc(1990, 1, 1)
-      env.response.cookies << cookie
-    end
-
-    env.redirect referer
   end
 
   # -------------------
@@ -156,28 +138,10 @@ module Invidious::Routes::Account
   end
 
   def post_clear_history(env)
-    locale = env.get("preferences").as(Preferences).locale
-
-    user = env.get? "user"
-    sid = env.get? "sid"
-    referer = get_referer(env)
-
-    if !user
-      return env.redirect referer
+    with_verified_account(env) do |user, referer|
+      Invidious::Database::Users.clear_watch_history(user)
+      env.redirect referer
     end
-
-    user = user.as(User)
-    sid = sid.as(String)
-    token = env.params.body["csrf_token"]?
-
-    begin
-      Invidious::Helpers::Tokens.validate_request(token, sid, env.request, HMAC_KEY, locale)
-    rescue ex
-      return Errors.error_template(400, ex)
-    end
-
-    Invidious::Database::Users.clear_watch_history(user)
-    env.redirect referer
   end
 
   # -------------------
@@ -203,28 +167,10 @@ module Invidious::Routes::Account
   end
 
   def post_clear_recommendation_data(env)
-    locale = env.get("preferences").as(Preferences).locale
-
-    user = env.get? "user"
-    sid = env.get? "sid"
-    referer = get_referer(env)
-
-    if !user
-      return env.redirect referer
+    with_verified_account(env) do |user, referer|
+      Invidious::Recommendations.clear_user_data(user.email)
+      env.redirect referer
     end
-
-    user = user.as(User)
-    sid = sid.as(String)
-    token = env.params.body["csrf_token"]?
-
-    begin
-      Invidious::Helpers::Tokens.validate_request(token, sid, env.request, HMAC_KEY, locale)
-    rescue ex
-      return Errors.error_template(400, ex)
-    end
-
-    Invidious::Recommendations.clear_user_data(user.email)
-    env.redirect referer
   end
 
   # -------------------
@@ -262,51 +208,34 @@ module Invidious::Routes::Account
 
   # Handle token authorization (POST request)
   def post_authorize_token(env)
-    locale = env.get("preferences").as(Preferences).locale
+    with_verified_account(env) do |user|
+      scopes = env.params.body.select { |k, _| k.match(/^scopes\[\d+\]$/) }.map { |_, v| v }
+      callback_url = env.params.body["callbackUrl"]?
+      expire = env.params.body["expire"]?.try &.to_i?
 
-    user = env.get? "user"
-    sid = env.get? "sid"
-    referer = get_referer(env)
+      access_token = Invidious::Helpers::Tokens.generate_token(user.email, scopes, expire, HMAC_KEY)
 
-    if !user
-      return env.redirect referer
-    end
+      if callback_url
+        access_token = URI.encode_www_form(access_token)
+        url = URI.parse(callback_url)
 
-    user = env.get("user").as(User)
-    sid = sid.as(String)
-    token = env.params.body["csrf_token"]?
+        if url.query
+          query = HTTP::Params.parse(url.query.not_nil!)
+        else
+          query = HTTP::Params.new
+        end
 
-    begin
-      Invidious::Helpers::Tokens.validate_request(token, sid, env.request, HMAC_KEY, locale)
-    rescue ex
-      return Errors.error_template(400, ex)
-    end
+        query["token"] = access_token
+        query["username"] = URI.encode_path_segment(user.email)
+        url.query = query.to_s
 
-    scopes = env.params.body.select { |k, _| k.match(/^scopes\[\d+\]$/) }.map { |_, v| v }
-    callback_url = env.params.body["callbackUrl"]?
-    expire = env.params.body["expire"]?.try &.to_i?
-
-    access_token = Invidious::Helpers::Tokens.generate_token(user.email, scopes, expire, HMAC_KEY)
-
-    if callback_url
-      access_token = URI.encode_www_form(access_token)
-      url = URI.parse(callback_url)
-
-      if url.query
-        query = HTTP::Params.parse(url.query.not_nil!)
+        env.redirect url.to_s
       else
-        query = HTTP::Params.new
+        locale = env.get("preferences").as(Preferences).locale
+        csrf_token = ""
+        env.set "access_token", access_token
+        templated "user/authorize_token"
       end
-
-      query["token"] = access_token
-      query["username"] = URI.encode_path_segment(user.email)
-      url.query = query.to_s
-
-      env.redirect url.to_s
-    else
-      csrf_token = ""
-      env.set "access_token", access_token
-      templated "user/authorize_token"
     end
   end
 
