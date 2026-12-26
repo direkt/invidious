@@ -41,13 +41,13 @@ end
 
 private def post_thread
   JSON.parse(<<-JSON)
-      {"commentThreadRenderer": {"comment": {"commentRenderer": {
-        "commentId": "post", "authorText": {"runs": [{"text": "Unavailable"}]},
-        "authorThumbnail": {"thumbnails": [{"url":"thumbnail"}]},
-        "publishedTimeText": {"runs":[{"text":"1 day ago"}]},
-        "actionButtons": {"commentActionButtonsRenderer": {"likeButton": {"toggleButtonRenderer": {"accessibilityData": {"accessibilityData": {"label":"2 likes"}}}}}}
-      }}}}
-      JSON
+    {"commentThreadRenderer": {"comment": {"commentRenderer": {
+      "commentId": "post", "authorText": {"runs": [{"text": "Unavailable"}]},
+      "authorThumbnail": {"thumbnails": [{"url":"thumbnail"}]},
+      "publishedTimeText": {"runs":[{"text":"1 day ago"}]},
+      "actionButtons": {"commentActionButtonsRenderer": {"likeButton": {"toggleButtonRenderer": {"accessibilityData": {"accessibilityData": {"label":"2 likes"}}}}}}
+    }}}}
+    JSON
 end
 
 Spectator.describe Invidious::Channels::Community do
