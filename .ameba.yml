@@ -35,6 +35,7 @@ Lint/SpecFilename:
     - spec/parsers_helper.cr
     # Needs a disposable database, so `crystal spec` must not pick it up
     - spec/integration/custom_features.check.cr
+    - spec/integration/route_regressions.check.cr
 
 #
 # Style

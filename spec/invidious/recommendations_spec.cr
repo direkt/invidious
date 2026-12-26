@@ -146,6 +146,8 @@ Spectator.describe "Recommendation cache freshness" do
     # history is not an input, so recording a watch can't invalidate the page
     # the viewer returns to.
     expect(Invidious::Recommendations.cache_fingerprint(user, feedback, "balanced")).to eq(base)
+    user.watched << "dQw4w9WgXcQ"
+    expect(Invidious::Recommendations.cache_fingerprint(user, feedback, "balanced")).to eq(base)
     expect(Invidious::Recommendations.cache_fingerprint(user, feedback, "explore")).not_to eq(base)
     expect(Invidious::Recommendations.cache_fingerprint(fingerprint_user(["UCbbbbbbbbbbbbbbbbbbbbbb"]), feedback, "balanced")).not_to eq(base)
 
@@ -230,5 +232,36 @@ Spectator.describe "Personalized page selection" do
     expect(taste.abandoned?(Time.utc - 10.minutes, 60, 0.08)).to be_false
     expect(taste.abandoned?(Time.utc - 2.days, 60, 0.08)).to be_true
     expect(taste.abandoned?(Time.utc - 2.days, 0, 0.0)).to be_false
+  end
+end
+
+module Invidious::Recommendations
+  def self.probe_feed_lock(email, &)
+    with_feed_lock(email, "balanced") { yield }
+  end
+
+  def self.retained_locks
+    @@feed_locks.size
+  end
+end
+
+Spectator.describe "Feed generation locks" do
+  it "serializes waiters and releases the final user's key even on error" do
+    feeds = Invidious::Recommendations
+    entered = false
+    finished = Channel(Nil).new
+    before = feeds.retained_locks
+    feeds.probe_feed_lock("viewer") do
+      spawn do
+        feeds.probe_feed_lock("viewer") { entered = true }
+        finished.send(nil)
+      end
+      Fiber.yield
+      expect(entered).to be_false
+    end
+    finished.receive
+    expect(entered).to be_true
+    expect { feeds.probe_feed_lock("failed") { raise "failed" } }.to raise_error(Exception, "failed")
+    expect(feeds.retained_locks).to eq(before)
   end
 end

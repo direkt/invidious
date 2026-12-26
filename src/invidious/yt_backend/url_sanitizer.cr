@@ -82,15 +82,20 @@ module UrlSanitizer
 
     breadcrumbs = unsafe_path
       .split('/', remove_empty: true)
-      .compact_map do |bc|
+      .map_with_index do |bc, index|
         # Exclude attempts at path trasversal
         next if bc == "." || bc == ".."
+
+        # Only the first segment of a YouTube channel URL can be a handle.
+        if index.zero? && unsafe_host.ends_with?("youtube.com") && bc.matches?(/\A@[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\z/)
+          next bc
+        end
 
         # Non-alnum characters are unlikely in a genuine URL
         next if !ascii_word?(bc)
 
         bc
-      end
+      end.compact
 
     # If nothing remains, it's either a legit URL to the homepage
     # (who does that!?) or because we filtered some junk earlier.

@@ -168,7 +168,7 @@ module I18n
         translation = LOCALES[locale][key + singular_suffix].as_s
       elsif locale != "en-US"
         # Try #2: Fallback to english
-        translation = self.translate_count("en-US", key, count)
+        return self.translate_count("en-US", key, count, format)
       else
         # Return key if we're already in english, as the translation is missing
         LOGGER.warn("i18n: Missing translation key \"#{key}\"")

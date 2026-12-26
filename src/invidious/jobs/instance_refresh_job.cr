@@ -70,13 +70,12 @@ class Invidious::Jobs::InstanceListRefreshJob < Invidious::Jobs::BaseJob
       instance_api_client.connect_timeout = 10.seconds
       instance_api_client.dns_timeout = 10.seconds
 
-      raw_instance_list = JSON.parse(instance_api_client.get("/instances.json").body).as_a
-      instance_api_client.close
+      JSON.parse(instance_api_client.get("/instances.json").body).as_a? || [] of JSON::Any
     rescue Socket::ConnectError | IO::TimeoutError | JSON::ParseException
-      raw_instance_list = [] of JSON::Any
+      [] of JSON::Any
+    ensure
+      instance_api_client.try &.close
     end
-
-    return raw_instance_list
   end
 
   private def outdated?(target_instance_version) : Bool

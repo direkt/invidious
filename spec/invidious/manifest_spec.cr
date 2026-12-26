@@ -26,6 +26,15 @@ Spectator.describe Invidious::Routes::API::Manifest do
       expect(extended).not_to contain("#EXTINF:1200,\n#EXTINF:")
     end
 
+    it "rewrites a terminal sequence number with or without a query" do
+      ["", "?sig=a%2Fb"].each do |suffix|
+        base = "https://example.test/videoplayback/sq/"
+        manifest = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n#EXTINF:1800,\n#{base}100#{suffix}\n"
+        segments = described_class.extend_live_dvr_playlist(manifest).lines.select(&.starts_with?("https:"))
+        expect(segments).to eq(["#{base}99#{suffix}", "#{base}100#{suffix}"])
+      end
+    end
+
     it "preserves the original timestamp and query-style segment URL" do
       manifest = "#EXTM3U\n#EXT-X-TARGETDURATION:1800\n#EXT-X-MEDIA-SEQUENCE:100\n#EXT-X-PROGRAM-DATE-TIME:2026-10-04T00:00:00Z\n#EXTINF:1800,\nhttps://example.test/videoplayback?sq=100&sig=x\n"
       extended = described_class.extend_live_dvr_playlist(manifest)

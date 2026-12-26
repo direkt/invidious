@@ -35,6 +35,35 @@ module Invidious::Videos
         return captions_list
       end
 
+      def transcript_to_vtt(caption_xml : String, tlang = nil) : String
+        settings_field = {"Kind" => "captions", "Language" => "#{tlang || @language_code}"}
+        caption_xml = XML.parse(caption_xml)
+
+        WebVTT.build(settings_field) do |builder|
+          caption_nodes = caption_xml.xpath_nodes("//transcript/text")
+          caption_nodes.each_with_index do |node, i|
+            start_time = node["start"].to_f.seconds
+            duration = node["dur"]?.try &.to_f.seconds
+            duration ||= 2.seconds
+
+            if caption_nodes.size > i + 1
+              end_time = caption_nodes[i + 1]["start"].to_f.seconds
+            else
+              end_time = start_time + duration
+            end
+
+            text = HTML.unescape(node.content)
+            text = text.gsub(/<font color="#[a-fA-F0-9]{6}">/, "")
+            text = text.gsub(/<\/font>/, "")
+            if md = text.match(/(?<name>.*) : (?<text>.*)/)
+              text = "<v #{md["name"]}>#{md["text"]}</v>"
+            end
+
+            builder.cue(start_time, end_time, text)
+          end
+        end
+      end
+
       def timedtext_to_vtt(timedtext : String, tlang = nil) : String
         # In the future, we could just directly work with the url. This is more of a POC
         cues = [] of XML::Node
@@ -63,7 +92,7 @@ module Invidious::Videos
 
             duration = node["d"]?.try &.to_f.milliseconds
 
-            duration ||= start_time
+            duration ||= 2.seconds
 
             if cues.size > i + 1
               end_time = cues[i + 1]["t"].to_f.milliseconds

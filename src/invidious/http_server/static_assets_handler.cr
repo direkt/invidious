@@ -45,8 +45,12 @@ module Invidious::HttpServer
         return dispatch_serve(context, file_info.data, file_info, range_header)
       end
 
-      retrieve_bytes_from = IO::Memory.new
       File.open(file_path) do |file|
+        if @@current_cache_size + file_info.size > CACHE_LIMIT
+          return dispatch_serve(context, file, file_info, range_header)
+        end
+
+        retrieve_bytes_from = IO::Memory.new
         # We cannot cache partial data so we'll rewind and read from the start
         if range_header
           dispatch_serve(context, file, file_info, range_header)
@@ -55,14 +59,12 @@ module Invidious::HttpServer
           context.response.output = IO::MultiWriter.new(context.response.output, retrieve_bytes_from, sync_close: true)
           dispatch_serve(context, file, file_info, range_header)
         end
-      end
 
-      return flush_io_to_cache(retrieve_bytes_from, file_path, file_info)
-    end
-
-    private def flush_io_to_cache(io, file_path, file_info)
-      if (@@current_cache_size += file_info.size) <= CACHE_LIMIT
-        @@cached_files[file_path] = CachedFile.new(io.to_slice, file_info.size, file_info.modification_time)
+        # Other requests may have populated the cache during IO.
+        unless @@cached_files.has_key?(file_path) || @@current_cache_size + file_info.size > CACHE_LIMIT
+          @@cached_files[file_path] = CachedFile.new(retrieve_bytes_from.to_slice, file_info.size, file_info.modification_time)
+          @@current_cache_size += file_info.size
+        end
       end
     end
 

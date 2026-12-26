@@ -62,6 +62,20 @@ macro get_file_path(basename)
 end
 
 Spectator.describe StaticAssetsHandler do
+  it "can still cache small assets after serving an oversized file" do
+    make_temporary_file("large") do |file, url|
+      file << "x" * (Invidious::HttpServer::StaticAssetsHandler::CACHE_LIMIT + 1)
+      file.flush
+      expect(handle(HTTP::Request.new("GET", url)).body.size).to eq(Invidious::HttpServer::StaticAssetsHandler::CACHE_LIMIT + 1)
+    end
+    make_temporary_file("small") do |file, url|
+      cycle_temporary_file_contents(file, "first") do
+        expect(handle(HTTP::Request.new("GET", url)).body).to eq("first")
+      end
+      expect(handle(HTTP::Request.new("GET", url)).body).to eq("first")
+    end
+  end
+
   it "Can serve a file" do
     response = handle HTTP::Request.new("GET", "/test.txt")
     expect(response.status_code).to eq(200)

@@ -13,7 +13,7 @@ services:
       # https://github.com/iv-org/invidious/blob/master/config/config.example.yml
       INVIDIOUS_CONFIG: |
         domain: ${INVIDIOUS_PUBLIC_HOST:-}
-        external_port: ${INVIDIOUS_PUBLIC_PORT:-3000}
+        external_port: ${INVIDIOUS_PUBLIC_PORT:-3800}
         https_only: ${INVIDIOUS_HTTPS_ONLY:-false}
         db:
           dbname: invidious

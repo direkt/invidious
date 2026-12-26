@@ -7,6 +7,16 @@ module Invidious::Routes::VideoPlayback
   private N_TRANSFORM_CACHE_TTL = 5.minutes
   private N_TRANSFORM_CACHE_MAX = 200
 
+  def self.playback_host(query_params, fvip, mns)
+    if query_params["host"]? && !query_params["host"].empty?
+      query_params.delete("host")
+    else
+      mn = mns.pop?
+      return "" if mn.nil? || mn.empty?
+      "r#{fvip}---#{mn}.googlevideo.com"
+    end
+  end
+
   # /videoplayback
   def self.get_video_playback(env)
     return Errors.error_template(403, Config::NO_PLAYER_BACKEND_MESSAGE) if !CONFIG.player_backend?
@@ -24,12 +34,7 @@ module Invidious::Routes::VideoPlayback
 
     query_params.delete("local") if query_params["local"]?
 
-    if query_params["host"]? && !query_params["host"].empty?
-      host = query_params["host"]
-      query_params.delete("host")
-    else
-      host = "r#{fvip}---#{mns.pop}.googlevideo.com"
-    end
+    host = playback_host(query_params, fvip, mns)
 
     # Sanity check, to avoid being used as an open proxy
     unless Invidious::HttpServer::Utils.valid_video_playback_host?(host)
@@ -241,7 +246,13 @@ module Invidious::Routes::VideoPlayback
     query_params = env.params.query
     content_length = nil
     first_chunk = true
-    range_start, range_end = parse_range(env.request.headers["Range"]?)
+    parsed = parse_range(env.request.headers["Range"]?)
+    unless parsed
+      env.response.status_code = 416
+      return
+    end
+    range_start, range_end = parsed
+    suffix = range_start if range_start < 0
     chunk_start = range_start
     chunk_end = range_end
 
@@ -264,7 +275,7 @@ module Invidious::Routes::VideoPlayback
         chunk_end = range_end
       end
 
-      headers["Range"] = "bytes=#{chunk_start}-#{chunk_end}"
+      headers["Range"] = suffix ? "bytes=#{suffix}" : "bytes=#{chunk_start}-#{chunk_end}"
       resumable = true
       incomplete = false
 
@@ -272,6 +283,22 @@ module Invidious::Routes::VideoPlayback
         client.get(url, headers) do |resp|
           encoding = resp.headers["Content-Encoding"]?
           encoded = encoding && encoding != "identity"
+          if suffix && !resp.headers["Location"]?
+            upstream = resp.headers["Content-Range"]?
+            total = upstream.try &.partition('/').last.to_i64?
+            if resp.status_code != 206 || !total || total <= 0
+              env.response.status_code = resp.status_code >= 400 ? resp.status_code : 502
+              return
+            end
+            content_length = total
+            range_start = chunk_start = Math.max(0_i64, total + suffix)
+            range_end = chunk_end = total - 1
+            if upstream != "bytes #{chunk_start}-#{chunk_end}/#{total}"
+              env.response.status_code = 502
+              return
+            end
+            suffix = nil
+          end
           if retried
             # A server ignoring Range would duplicate bytes already streamed.
             range = resp.headers["Content-Range"]?
@@ -313,8 +340,8 @@ module Invidious::Routes::VideoPlayback
               env.response.headers["Content-Disposition"] = header
             end
 
-            if !resp.headers.includes_word?("Transfer-Encoding", "chunked")
-              content_length = resp.headers["Content-Range"].split("/")[-1].to_i64
+            if content_length || !resp.headers.includes_word?("Transfer-Encoding", "chunked")
+              content_length ||= resp.headers["Content-Range"].split("/")[-1].to_i64
               if env.request.headers["Range"]?
                 env.response.headers["Content-Range"] = "bytes #{range_start}-#{range_end || (content_length - 1)}/#{content_length}"
                 env.response.content_length = ((range_end.try &.+ 1) || content_length) - range_start

@@ -21,7 +21,7 @@ module Invidious::Routes::Feeds
       item
     end
 
-    items_saved = Invidious::Database::Playlists.select_not_like_iv(user.email)
+    items_saved = Invidious::Database::Playlists.select_saved(user.email)
     items_saved.map! do |item|
       item.author = ""
       item
@@ -254,10 +254,8 @@ module Invidious::Routes::Feeds
     max_results = env.params.query["max_results"]?.try &.to_i?.try &.clamp(0, MAX_ITEMS_PER_PAGE)
     max_results ||= user.preferences.max_results
 
-    if user.watched[(page - 1) * max_results]?
-      watched = user.watched.reverse[(page - 1) * max_results, max_results]
-    end
-    watched ||= [] of String
+    page = Math.max(1, page)
+    watched = user.history_page(page, max_results)
 
     # Used for pagination links
     base_url = "/feed/history"

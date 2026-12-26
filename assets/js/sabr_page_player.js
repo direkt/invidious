@@ -8,7 +8,7 @@
  * SABR player is ready are applied once sabr_init.js calls SABRPagePlayer.attach().
  *
  * Only what the page scripts use is implemented: on/off, currentTime, play, pause,
- * paused, duration.
+ * paused, duration, played.
  */
 
 'use strict';
@@ -90,6 +90,9 @@
         },
         paused: function () {
             return video ? video.paused : !pendingPlay;
+        },
+        played: function () {
+            return video.played;
         },
         duration: function () {
             return video ? video.duration : NaN;

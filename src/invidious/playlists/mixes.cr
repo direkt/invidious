@@ -67,7 +67,7 @@ def fetch_mix(rdid, video_id, cookies = nil, locale = nil)
     })
   end
 
-  if !cookies
+  if !cookies && !videos.empty?
     next_page = fetch_mix(rdid, videos[-1].id, response.cookies, locale)
     videos += next_page.videos
   end

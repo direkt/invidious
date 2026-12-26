@@ -137,7 +137,7 @@ module I18next::Plurals
     def get_plural_form(locale : String) : PluralForms
       # Extract the ISO 639-1 or 639-2 code from an RFC 5646 language code
       if !locale.matches?(/^pt-PT$/)
-        locale = locale.split('-')[0]
+        locale = locale.split(/[-_]/, 2)[0]
       end
 
       return self.forms[locale] if self.forms[locale]?

@@ -54,6 +54,6 @@
   IV::Frontend::Pagination.nav_numeric(locale,
     base_url: base_url,
     current_page: page,
-    show_next: (watched.size >= max_results)
+    show_next: (max_results > 0 && watched.size == max_results)
   )
 %>

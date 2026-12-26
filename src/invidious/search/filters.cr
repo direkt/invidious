@@ -93,17 +93,17 @@ module Invidious::Search
         case ft.downcase
         when "live", "livestream"
           features = features | Features::Live
-        when "4k"        then features = features | Features::FourK
-        when "hd"        then features = features | Features::HD
-        when "subtitles" then features = features | Features::Subtitles
-        when "creative_commons", "commons", "cc"
+        when "4k", "four_k" then features = features | Features::FourK
+        when "hd"           then features = features | Features::HD
+        when "subtitles"    then features = features | Features::Subtitles
+        when "creative_commons", "commons", "cc", "c_commons"
           features = features | Features::CCommons
-        when "360"       then features = features | Features::ThreeSixty
-        when "vr180"     then features = features | Features::VR180
-        when "3d"        then features = features | Features::ThreeD
-        when "hdr"       then features = features | Features::HDR
-        when "location"  then features = features | Features::Location
-        when "purchased" then features = features | Features::Purchased
+        when "360", "three_sixty" then features = features | Features::ThreeSixty
+        when "vr180"              then features = features | Features::VR180
+        when "3d", "three_d"      then features = features | Features::ThreeD
+        when "hdr"                then features = features | Features::HDR
+        when "location"           then features = features | Features::Location
+        when "purchased"          then features = features | Features::Purchased
         end
       end
 

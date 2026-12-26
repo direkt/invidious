@@ -15,7 +15,7 @@ module Invidious::Database
     Invidious::Database.check_table("channels", InvidiousChannel)
     Invidious::Database.check_table("channel_videos", ChannelVideo)
     Invidious::Database::ChannelVideos.prune_invalid
-    Invidious::Database.check_table("playlists", InvidiousPlaylist)
+    Invidious::Database.check_table("playlists", InvidiousPlaylist, extra_columns: ["subscribed"])
     Invidious::Database.check_table("playlist_videos", PlaylistVideo)
     Invidious::Database.check_table("nonces", Nonce)
     Invidious::Database.check_table("recommendation_seeds", Invidious::Database::RecommendationSeedRecord)
@@ -26,6 +26,7 @@ module Invidious::Database
     Invidious::Database.check_table("session_ids", SessionId)
     Invidious::Database.check_table("subscription_groups")
     Invidious::Database.check_table("users", User)
+    Invidious::Database.check_table("playlist_subscriptions")
     Invidious::Database.check_table("videos", Video)
 
     if cfg.cache_annotations
@@ -37,7 +38,7 @@ module Invidious::Database
   # Table/enum integrity checks
   #
 
-  def check_table(table_name, struct_type = nil)
+  def check_table(table_name, struct_type = nil, extra_columns = [] of String)
     # Create table if it doesn't exist
     begin
       PG_DB.exec("SELECT * FROM #{table_name} LIMIT 0")
@@ -51,7 +52,7 @@ module Invidious::Database
 
     return if !struct_type
 
-    missing = struct_type.type_array - get_column_array(PG_DB, table_name)
+    missing = struct_type.type_array + extra_columns - get_column_array(PG_DB, table_name)
     return if missing.empty?
 
     # Bootstrap files declare one column per line. Never drop or reorder existing

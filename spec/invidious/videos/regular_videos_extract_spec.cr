@@ -1,6 +1,15 @@
 require "../../parsers_helper.cr"
 
 Spectator.describe "parse_video_info" do
+  it "finds the comments section even if the like controls are missing" do
+    data = load_mock("video/regular_mrbeast.player").merge!(load_mock("video/regular_mrbeast.next"))
+    results = data.dig("contents", "twoColumnWatchNextResults", "results", "results", "contents").as_a
+    primary = results.find!(&.["videoPrimaryInfoRenderer"]?)
+    primary["videoPrimaryInfoRenderer"].as_h.delete("videoActions")
+    info = Invidious::Videos::Parser.parse_video_info("2isYuQZMbdU", data)
+    expect(info["commentsEnabled"].as_bool?).to be_true
+  end
+
   it "parses a regular video" do
     _player = load_mock("video/regular_mrbeast.player")
     _next = load_mock("video/regular_mrbeast.next")

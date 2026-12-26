@@ -71,6 +71,10 @@ module Invidious::Routes::Playlists
     rescue ex
       return Errors.error_template(500, ex)
     end
+    if playlist.is_a?(InvidiousPlaylist)
+      return Errors.error_template(403, "This playlist is private.") if playlist.privacy.private? && playlist.author != user.email
+      return env.redirect "/playlist?list=#{playlist.id}" if playlist.author == user.email
+    end
     Invidious::Playlists::Playlists.subscribe_playlist(user, playlist)
 
     env.redirect "/playlist?list=#{playlist.id}"
@@ -94,8 +98,10 @@ module Invidious::Routes::Playlists
     end
 
     playlist = Invidious::Database::Playlists.select(id: plid)
-    if !playlist || playlist.author != user.email
-      return env.redirect referer
+    return env.redirect referer unless playlist
+    if playlist.author != user.email
+      return env.redirect referer if plid.starts_with?("IV") && playlist.privacy.private?
+      return env.redirect referer unless Invidious::Database::Playlists.subscribed?(plid, user.email)
     end
 
     csrf_token = Invidious::Helpers::Tokens.generate_response(sid, {":delete_playlist"}, HMAC_KEY)
@@ -123,6 +129,10 @@ module Invidious::Routes::Playlists
       Invidious::Helpers::Tokens.validate_request(token, sid, env.request, HMAC_KEY, locale)
     rescue ex
       return Errors.error_template(400, ex)
+    end
+
+    if Invidious::Database::Playlists.unsubscribe(plid, user.email)
+      return env.redirect "/feed/playlists"
     end
 
     playlist = Invidious::Database::Playlists.select(id: plid)
@@ -170,7 +180,7 @@ module Invidious::Routes::Playlists
 
     # Pagination
     page_nav_html = Frontend::Pagination.nav_numeric(locale,
-      base_url: "/playlist?list=#{playlist.id}",
+      base_url: "/edit_playlist?list=#{playlist.id}",
       current_page: page,
       show_next: (items.size == 100)
     )
@@ -371,8 +381,6 @@ module Invidious::Routes::Playlists
 
       Invidious::Database::PlaylistVideos.delete(index, playlist_id)
       Invidious::Database::Playlists.update_video_removed(playlist_id, index)
-    when "move_video_before"
-      # TODO: Playlist stub
     when nil
       return Errors.error_json(400, "Missing action")
     else

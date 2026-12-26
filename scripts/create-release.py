@@ -117,24 +117,37 @@ def tag_date(tag):
 # --------------------------------------------------------------------------- #
 # Pull request collection
 # --------------------------------------------------------------------------- #
+def merged_at(pr):
+    stamp = pr.get("mergedAt")
+    if not stamp:
+        return datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
+    return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
 def collect_prs(repo, prev_tag, pr_json_path):
     if pr_json_path:
         with open(pr_json_path, encoding="utf-8") as fh:
             prs = json.load(fh)
     else:
-        cmd = ["gh", "pr", "list", "--repo", repo, "--base", "master",
-               "--state", "merged", "--limit", "1000",
-               "--json", "number,title,url,author,mergedAt"]
+        owner, name = repo.split("/", 1)
+        query = """
+        query($owner: String!, $name: String!, $endCursor: String) {
+          repository(owner: $owner, name: $name) {
+            pullRequests(first: 100, after: $endCursor, states: [MERGED], baseRefName: "master") {
+              nodes { number title url author { login } mergedAt }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        }
+        """
+        cmd = ["gh", "api", "graphql", "--paginate",
+               "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"query={query}",
+               "--jq", ".data.repository.pullRequests.nodes[] | @json"]
+        prs = [json.loads(line) for line in run(cmd, capture=True).splitlines() if line]
         if prev_tag:
-            since = tag_date(prev_tag)
-            print(f"Listing PRs merged after {since} ({prev_tag})",
-                  file=sys.stderr)
-            cmd += ["--jq", f'[.[] | select(.mergedAt > "{since}")]']
-        else:
-            print("No previous tag; listing all merged PRs.", file=sys.stderr)
-        out = run(cmd, capture=True)
-        prs = json.loads(out) if out else []
-    prs.sort(key=lambda p: p.get("mergedAt") or "", reverse=True)
+            since = datetime.datetime.fromisoformat(tag_date(prev_tag))
+            prs = [pr for pr in prs if merged_at(pr) > since]
+    prs.sort(key=merged_at, reverse=True)
     print(f"Collected {len(prs)} merged PR(s).", file=sys.stderr)
     return prs
 
@@ -148,13 +161,13 @@ def format_author(author):
     return login
 
 
-def format_pr_list(prs):
+def format_pr_list(prs, repo="iv-org/invidious"):
     lines = []
     for pr in prs:
         author = format_author(pr.get("author"))
         title = (pr.get("title") or "").strip()
-        lines.append(f"* {title} ({REPO_URL}/pull/{pr.get('number')}, "
-                     f"by @{author})")
+        url = pr.get("url") or f"https://github.com/{repo}/pull/{pr['number']}"
+        lines.append(f"* {title} ({url}, by @{author})")
     return "\n".join(lines)
 
 
@@ -402,7 +415,7 @@ def main():
     prose = generate_prose(prs, version, args.base_url, api_key, args.model)
 
     entry_body = prose
-    pr_list = format_pr_list(prs)
+    pr_list = format_pr_list(prs, repo)
     if pr_list:
         entry_body += ("\n\n### Full list of pull requests merged since the "
                        "last release (newest first)\n\n" + pr_list)

@@ -29,12 +29,22 @@ struct Invidious::User
       return subscriptions
     end
 
+    private def check_playlist_length(size : Int)
+      if size > CONFIG.playlist_length_limit
+        raise InfoException.new("Playlist cannot have more than #{CONFIG.playlist_length_limit} videos")
+      end
+    end
+
     # Parse a CSV Google Takeout - Youtube Playlist file
     def parse_playlist_export_csv(user : User, playlist_name : String, raw_input : String)
-      raw_head, raw_body = raw_input.split("\n", limit: 2, remove_empty: true)
+      _, raw_body = raw_input.split("\n", limit: 2, remove_empty: true)
+      ids = [] of String
+      CSV.new(raw_body.strip('\n'), headers: false).each do |row|
+        next if row[0] == "Video Id"
+        ids << row[0]
+        check_playlist_length(ids.size)
+      end
 
-      csv_head = CSV.new(raw_head.strip('\n'), headers: true)
-      csv_head.next
       title = playlist_name
 
       description = "This is the default description of an imported playlist. Feel Free to change it as you see fit."
@@ -43,11 +53,7 @@ struct Invidious::User
       playlist = Invidious::Playlists::Playlists.create_playlist(title, privacy, user)
       Invidious::Database::Playlists.update_description(playlist.id, description)
 
-      csv_body = CSV.new(raw_body.strip('\n'), headers: false)
-      csv_body.each do |row|
-        video_id = row[0]
-        next if video_id == "Video Id"
-
+      ids.each do |video_id|
         begin
           video = get_video(video_id)
         rescue
@@ -169,14 +175,12 @@ struct Invidious::User
           next if !description
           next if !privacy
 
+          videos = item["videos"]?.try &.as_a?
+          check_playlist_length(videos.size) if videos
           playlist = Invidious::Playlists::Playlists.create_playlist(title, privacy, user)
           Invidious::Database::Playlists.update_description(playlist.id, description)
 
-          item["videos"]?.try &.as_a?.try &.each_with_index do |video_id, idx|
-            if idx > CONFIG.playlist_length_limit
-              raise InfoException.new("Playlist cannot have more than #{CONFIG.playlist_length_limit} videos")
-            end
-
+          videos.try &.each do |video_id|
             video_id = video_id.try &.as_s?
             next if !video_id
 

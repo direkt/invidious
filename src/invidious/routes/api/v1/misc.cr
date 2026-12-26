@@ -117,7 +117,7 @@ module Invidious::Routes::API::V1::Misc
     begin
       mix = fetch_mix(rdid, continuation, locale: locale)
 
-      if !rdid.ends_with? continuation
+      if !rdid.ends_with?(continuation) && mix.videos.size > 1
         mix = fetch_mix(rdid, mix.videos[1].id)
         index = mix.videos.index(mix.videos.select { |video| video.id == continuation }[0]?)
       end

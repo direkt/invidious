@@ -86,7 +86,7 @@ def decode_time(string)
     millis = /(?<millis>\d+)ms/.match(string).try &.["millis"].try &.to_f
     millis ||= 0
 
-    time = hours * 3600 + minutes * 60 + seconds + millis // 1000
+    time = hours * 3600 + minutes * 60 + seconds + millis / 1000
   end
 
   return time
@@ -317,22 +317,17 @@ def subscribe_pubsub(topic, key)
   return make_client(PUBSUB_URL, &.post("/subscribe", form: body))
 end
 
+# A negative start denotes a suffix until the server reports the total length.
 def parse_range(range)
-  if !range
-    return 0_i64, nil
+  return 0_i64, nil unless range
+
+  first, _, last = range.lchop("bytes=").partition(',').first.partition('-')
+  if first.empty?
+    suffix = last.to_i64?
+    return nil unless suffix && suffix > 0
+    return -suffix, nil
   end
-
-  ranges = range.lchop("bytes=").split(',')
-  ranges.each do |r|
-    start_range, end_range = r.split('-')
-
-    start_range = start_range.to_i64? || 0_i64
-    end_range = end_range.to_i64?
-
-    return start_range, end_range
-  end
-
-  return 0_i64, nil
+  {first.to_i64? || 0_i64, last.to_i64?}
 end
 
 def reduce_uri(uri : URI | String, max_length : Int32 = 50, suffix : String = "…") : String

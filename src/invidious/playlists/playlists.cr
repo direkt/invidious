@@ -255,11 +255,15 @@ end
 module Invidious::Playlists::Playlists
   extend self
 
+  def truncate_title(title : String) : String
+    title.byte_slice(0, 150).scrub("")
+  end
+
   def create_playlist(title, privacy, user)
     plid = "IVPL#{Random::Secure.urlsafe_base64(24)[0, 31]}"
 
     playlist = InvidiousPlaylist.new({
-      title:       title.byte_slice(0, 150),
+      title:       truncate_title(title),
       id:          plid,
       author:      user.email,
       description: "", # Max 5000 characters
@@ -277,9 +281,9 @@ module Invidious::Playlists::Playlists
 
   def subscribe_playlist(user, playlist)
     playlist = InvidiousPlaylist.new({
-      title:       playlist.title[..150],
+      title:       truncate_title(playlist.title),
       id:          playlist.id,
-      author:      user.email,
+      author:      "",
       description: "", # Max 5000 characters
       video_count: playlist.video_count,
       created:     Time.utc,
@@ -288,7 +292,7 @@ module Invidious::Playlists::Playlists
       index:       [] of Int64,
     })
 
-    Invidious::Database::Playlists.insert(playlist)
+    Invidious::Database::Playlists.subscribe(playlist, user.email)
 
     return playlist
   end

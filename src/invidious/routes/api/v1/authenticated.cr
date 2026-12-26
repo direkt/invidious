@@ -10,8 +10,9 @@ module Invidious::Routes::API::V1::Authenticated
     user = env.get("user").as(User)
 
     begin
-      user.preferences = Preferences.from_json(env.request.body || "{}")
-    rescue
+      user.preferences = Preferences.from_json(env.request.body || "")
+    rescue JSON::ParseException
+      return Errors.error_json(400, "Invalid preferences JSON.")
     end
 
     Invidious::Database::Users.update_preferences(user)
@@ -48,19 +49,12 @@ module Invidious::Routes::API::V1::Authenticated
     env.response.content_type = "application/json"
     user = env.get("user").as(User)
 
-    page = env.params.query["page"]?.try &.to_i?.try &.clamp(0, Int32::MAX)
-    page ||= 1
+    page = env.params.query["page"]?.try(&.to_i?) || 1
 
     max_results = env.params.query["max_results"]?.try &.to_i?.try &.clamp(0, MAX_ITEMS_PER_PAGE)
     max_results ||= user.preferences.max_results
 
-    start_index = (page - 1) * max_results
-    if user.watched[start_index]?
-      watched = user.watched.reverse[start_index, max_results]
-    end
-    watched ||= [] of String
-
-    return watched.to_json
+    return user.history_page(page, max_results).to_json
   end
 
   def self.mark_watched(env)
@@ -243,7 +237,7 @@ module Invidious::Routes::API::V1::Authenticated
     env.response.content_type = "application/json"
     user = env.get("user").as(User)
 
-    title = env.params.json["title"]?.try &.as(String).delete("<>").byte_slice(0, 150)
+    title = env.params.json["title"]?.try &.as(String).delete("<>")
     if !title
       return Errors.error_json(400, "Invalid title.")
     end
@@ -261,7 +255,7 @@ module Invidious::Routes::API::V1::Authenticated
     env.response.headers["Location"] = "#{HOST_URL}/api/v1/auth/playlists/#{playlist.id}"
     env.response.status_code = 201
     {
-      "title"      => title,
+      "title"      => playlist.title,
       "playlistId" => playlist.id,
     }.to_json
   end
@@ -284,7 +278,7 @@ module Invidious::Routes::API::V1::Authenticated
       return Errors.error_json(403, "Invalid user")
     end
 
-    title = env.params.json["title"].try &.as(String).delete("<>").byte_slice(0, 150) || playlist.title
+    title = env.params.json["title"]?.try { |value| Invidious::Playlists::Playlists.truncate_title(value.as(String).delete("<>")) } || playlist.title
     privacy = env.params.json["privacy"]?.try { |p| PlaylistPrivacy.parse(p.as(String).downcase) } || playlist.privacy
     description = env.params.json["description"]?.try &.as(String).delete("\r") || playlist.description
 
@@ -306,6 +300,10 @@ module Invidious::Routes::API::V1::Authenticated
     user = env.get("user").as(User)
 
     plid = env.params.url["plid"]
+
+    if Invidious::Database::Playlists.unsubscribe(plid, user.email)
+      return env.response.status_code = 204
+    end
 
     playlist = Invidious::Database::Playlists.select(id: plid)
     if !playlist || playlist.author != user.email && playlist.privacy.private?

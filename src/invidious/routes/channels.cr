@@ -293,7 +293,7 @@ module Invidious::Routes::Channels
     thin_mode = env.params.query["thin_mode"]?
     thin_mode = (thin_mode == "true") || preferences.thin_mode
 
-    if !channel.tabs.includes? "community" && "posts"
+    unless channel.tabs.includes?("community") || channel.tabs.includes?("posts")
       return env.redirect "/channel/#{channel.ucid}"
     end
 
@@ -325,8 +325,7 @@ module Invidious::Routes::Channels
 
     locale = preferences.locale
 
-    thin_mode = env.params.query["thin_mode"]? || preferences.thin_mode
-    thin_mode = thin_mode == "true"
+    thin_mode = env.params.query.fetch("thin_mode", preferences.thin_mode.to_s) == "true"
 
     nojs = env.params.query["nojs"]?
 

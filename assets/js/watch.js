@@ -92,7 +92,7 @@ function continue_autoplay(event) {
 }
 
 function setupSponsorBlock(forceRefresh) {
-    if (sponsorBlockInitialized) {
+    if (!has_player || sponsorBlockInitialized) {
         return;
     }
 

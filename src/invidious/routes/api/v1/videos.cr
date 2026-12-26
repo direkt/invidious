@@ -1,18 +1,19 @@
 require "html"
 
 module Invidious::Routes::API::V1::Videos
-  private INTERNET_ARCHIVE_URL             = URI.parse("https://archive.org")
-  private CHARS_SAFE                       = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-  private SPONSORBLOCK_API_URL             = URI.parse("https://sponsor.ajay.app")
-  private SPONSORBLOCK_CATEGORIES          = %w[sponsor intro outro interaction selfpromo music_offtopic preview filler]
-  private SPONSORBLOCK_CONNECT_TIMEOUT     = 5.seconds
-  private SPONSORBLOCK_READ_TIMEOUT        = 10.seconds
-  private SPONSORBLOCK_CACHE_TTL           = 10.minutes
-  private SPONSORBLOCK_CACHE_MAX_ENTRIES   = 500
-  private LIVE_STORYBOARD_INTERVAL_SECONDS = 5.0
-  private LIVE_STORYBOARD_CACHE_TTL        = 30.seconds
-  private LIVE_STORYBOARD_WINDOW_SECONDS   = 30.minutes.total_seconds.to_i
-  private LIVE_STORYBOARD_MAX_IMAGES       = 16_777_216
+  private INTERNET_ARCHIVE_URL              = URI.parse("https://archive.org")
+  private CHARS_SAFE                        = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+  private SPONSORBLOCK_API_URL              = URI.parse("https://sponsor.ajay.app")
+  private SPONSORBLOCK_CATEGORIES           = %w[sponsor intro outro interaction selfpromo music_offtopic preview filler]
+  private SPONSORBLOCK_CONNECT_TIMEOUT      = 5.seconds
+  private SPONSORBLOCK_READ_TIMEOUT         = 10.seconds
+  private SPONSORBLOCK_CACHE_TTL            = 10.minutes
+  private SPONSORBLOCK_CACHE_MAX_ENTRIES    = 500
+  private LIVE_STORYBOARD_INTERVAL_SECONDS  = 5.0
+  private LIVE_STORYBOARD_CACHE_TTL         = 30.seconds
+  private LIVE_STORYBOARD_CACHE_MAX_ENTRIES = 500
+  private LIVE_STORYBOARD_WINDOW_SECONDS    = 30.minutes.total_seconds.to_i
+  private LIVE_STORYBOARD_MAX_IMAGES        = 16_777_216
   @@live_storyboard_image_cache = {} of String => {Int32, Time}
   @@sponsorblock_cache = {} of String => {String, Time}
 
@@ -83,7 +84,12 @@ module Invidious::Routes::API::V1::Videos
     end
 
     if image_count > 0
-      @@live_storyboard_image_cache[cache_key] = {image_count, Time.utc}
+      now = Time.utc
+      if @@live_storyboard_image_cache.size >= LIVE_STORYBOARD_CACHE_MAX_ENTRIES
+        @@live_storyboard_image_cache.reject! { |_, entry| now - entry[1] >= LIVE_STORYBOARD_CACHE_TTL }
+        @@live_storyboard_image_cache.shift if @@live_storyboard_image_cache.size >= LIVE_STORYBOARD_CACHE_MAX_ENTRIES
+      end
+      @@live_storyboard_image_cache[cache_key] = {image_count, now}
     end
 
     image_count
@@ -208,39 +214,10 @@ module Invidious::Routes::API::V1::Videos
         if caption.name.includes? "auto-generated"
           caption_xml = YT_POOL.client &.get(url).body
 
-          settings_field = {
-            "Kind"     => "captions",
-            "Language" => "#{tlang || caption.language_code}",
-          }
-
           if caption_xml.starts_with?("<?xml")
             webvtt = caption.timedtext_to_vtt(caption_xml, tlang)
           else
-            caption_xml = XML.parse(caption_xml)
-
-            webvtt = WebVTT.build(settings_field) do |builder|
-              caption_nodes = caption_xml.xpath_nodes("//transcript/text")
-              caption_nodes.each_with_index do |node, i|
-                start_time = node["start"].to_f.seconds
-                duration = node["dur"]?.try &.to_f.seconds
-                duration ||= start_time
-
-                if caption_nodes.size > i + 1
-                  end_time = caption_nodes[i + 1]["start"].to_f.seconds
-                else
-                  end_time = start_time + duration
-                end
-
-                text = HTML.unescape(node.content)
-                text = text.gsub(/<font color="#[a-fA-F0-9]{6}">/, "")
-                text = text.gsub(/<\/font>/, "")
-                if md = text.match(/(?<name>.*) : (?<text>.*)/)
-                  text = "<v #{md["name"]}>#{md["text"]}</v>"
-                end
-
-                builder.cue(start_time, end_time, text)
-              end
-            end
+            webvtt = caption.transcript_to_vtt(caption_xml, tlang)
           end
         else
           uri = URI.parse(url)
@@ -418,19 +395,13 @@ module Invidious::Routes::API::V1::Videos
 
         location = make_client(INTERNET_ARCHIVE_URL, &.get("/download/youtubeannotations_#{index}/#{video_id[0, 2]}.tar/#{file}"))
 
-        if !location.headers["Location"]?
-          env.response.status_code = location.status_code
-        end
-
-        response = make_client(URI.parse(location.headers["Location"]), &.get(location.headers["Location"]))
-
-        if response.body.empty?
-          haltf env, 404
-        end
-
-        if response.status_code != 200
-          haltf env, response.status_code
-        end
+        response = if redirect = location.headers["Location"]?
+                     make_client(URI.parse(redirect), &.get(redirect))
+                   else
+                     location
+                   end
+        haltf env, response.status_code if response.status_code != 200
+        haltf env, 404 if response.body.empty?
 
         annotations = response.body
 

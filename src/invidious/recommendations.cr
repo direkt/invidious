@@ -150,17 +150,36 @@ module Invidious::Recommendations
     Invidious::Database::RecommendationCaches.clear(email)
   end
 
-  @@feed_locks = Hash(String, Mutex).new
+  @@feed_locks = {} of String => {Mutex, Int32}
   @@feed_locks_mutex = Mutex.new
 
   def get_feed(user : Invidious::User, max_results = 40, page = 1, expose_debug = false,
                force_refresh = false, feed_mode = "balanced", generation : String? = nil)
     feed_mode = normalize_feed_mode(feed_mode)
-    lock = @@feed_locks_mutex.synchronize do
-      @@feed_locks["#{user.email}\u0000#{feed_mode}"] ||= Mutex.new
-    end
-    lock.synchronize do
+    with_feed_lock(user.email, feed_mode) do
       get_feed_unlocked(user, max_results, page, expose_debug, force_refresh, feed_mode, generation)
+    end
+  end
+
+  private def with_feed_lock(email, feed_mode, &)
+    key = "#{email}\u0000#{feed_mode}"
+    # Count waiters too, so a new caller cannot bypass a queued fiber.
+    lock = @@feed_locks_mutex.synchronize do
+      mutex, count = @@feed_locks[key]? || {Mutex.new, 0}
+      @@feed_locks[key] = {mutex, count + 1}
+      mutex
+    end
+    begin
+      lock.synchronize { yield }
+    ensure
+      @@feed_locks_mutex.synchronize do
+        _, remaining = @@feed_locks[key]
+        if remaining == 1
+          @@feed_locks.delete(key)
+        else
+          @@feed_locks[key] = {lock, remaining - 1}
+        end
+      end
     end
   end
 

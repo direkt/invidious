@@ -34,41 +34,30 @@
 private def multipart(file, env : HTTP::Server::Context)
   # See http://httpwg.org/specs/rfc7233.html
   fileb = file.size
-  startb = endb = 0
-
-  if match = env.request.headers["Range"].match /bytes=(\d{1,})-(\d{0,})/
-    startb = match[1].to_i { 0 } if match.size >= 2
-    endb = match[2].to_i { 0 } if match.size >= 3
+  startb = 0
+  endb = fileb - 1
+  range = env.request.headers["Range"]
+  if match = range.match(/\Abytes=(\d+)-(\d*)\z/)
+    startb = match[1].to_i? || fileb
+    endb = Math.min(match[2].to_i? || endb, endb)
+  elsif match = range.match(/\Abytes=-(\d+)\z/)
+    startb = fileb - Math.min(match[1].to_i? || fileb, fileb)
+  else
+    return IO.copy(file, env.response)
   end
 
-  endb = fileb - 1 if endb == 0
-
-  if startb < endb < fileb
+  if startb <= endb
     content_length = 1 + endb - startb
     env.response.status_code = 206
     env.response.content_length = content_length
     env.response.headers["Accept-Ranges"] = "bytes"
     env.response.headers["Content-Range"] = "bytes #{startb}-#{endb}/#{fileb}" # MUST
 
-    if startb > 1024
-      skipped = 0
-      # file.skip only accepts values less or equal to 1024 (buffer size, undocumented)
-      until (increase_skipped = skipped + 1024) > startb
-        file.skip(1024)
-        skipped = increase_skipped
-      end
-      if (skipped_minus_startb = skipped - startb) > 0
-        file.skip skipped_minus_startb
-      end
-    else
-      file.skip(startb)
-    end
-
+    file.seek(startb)
     IO.copy(file, env.response, content_length)
   else
-    env.response.content_length = fileb
-    env.response.status_code = 200 # Range not satisfable, see 4.4 Note
-    IO.copy(file, env.response)
+    env.response.status_code = 416
+    env.response.headers["Content-Range"] = "bytes */#{fileb}"
   end
 end
 

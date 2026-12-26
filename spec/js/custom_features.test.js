@@ -8,43 +8,49 @@ const vm = require('node:vm');
 
 const script = name => fs.readFileSync(path.join(__dirname, '../../assets/js', name), 'utf8');
 
+function progressListener(video_data, player, helpers) {
+    let tick;
+    player.on = (event, listener) => {
+        assert.equal(event, 'timeupdate');
+        tick = listener;
+    };
+    vm.runInNewContext(script('player_progress.js'), {video_data, player, helpers});
+    return tick;
+}
+
+function recommendationTracker(played, requests) {
+    return progressListener({
+        id: 'dQw4w9WgXcQ', recommendation_tracking: true, length_seconds: 100,
+        recommendation_csrf_token: encodeURIComponent('token+/='), params: {save_player_pos: false},
+    }, {played}, {xhr: (...args) => requests.push(args)});
+}
+
 test('recommendation history measures playback rather than seek position and records once', () => {
     let ranges = [];
     const requests = [];
-    const context = {
-        document: {getElementById: id => ({textContent: JSON.stringify(id === 'video_data' ? {
-            id: 'dQw4w9WgXcQ', recommendation_tracking: true, length_seconds: 100,
-            recommendation_csrf_token: encodeURIComponent('token+/='),
-        } : {})})},
-        player: {
-            currentTime: () => 900,
-            played: () => ({length: ranges.length, start: i => ranges[i][0], end: i => ranges[i][1]}),
-        },
-        helpers: {xhr: (...args) => requests.push(args)},
-    };
-    // Load the player initialization and history tracker before Video.js setup.
-    vm.runInNewContext(script('player.js').split('\nvar options =')[0], context);
-    context.maybe_record_recommendation_watch();
+    const tick = recommendationTracker(() => ({
+        length: ranges.length, start: i => ranges[i][0], end: i => ranges[i][1],
+    }), requests);
+    tick();
     assert.equal(requests.length, 0);
     ranges = [[0, 15]];
-    context.maybe_record_recommendation_watch();
+    tick();
     assert.equal(requests.length, 0);
     ranges = [[0, 15], [900, 905]];
-    context.maybe_record_recommendation_watch();
-    context.maybe_record_recommendation_watch();
+    tick();
+    tick();
     assert.equal(requests.length, 1);
     assert.equal(new URLSearchParams(requests[0][2].payload).get('csrf_token'), 'token+/=');
 });
 
 test('completed videos leave continue-watching while other videos remain', () => {
     let entries = [{id: 'finished'}, {id: 'other', position: 50}];
-    const source = script('player.js');
-    const context = {
-        video_data: {id: 'finished', length_seconds: 100},
-        helpers: {storage: {get: () => entries, set: (_key, value) => { entries = value; }}},
-    };
-    vm.runInNewContext(source.slice(source.indexOf('function update_continue_watching('), source.indexOf('function get_video_time(')), context);
-    context.update_continue_watching(90);
+    const tick = progressListener(
+        {id: 'finished', length_seconds: 100, params: {save_player_pos: true}},
+        {currentTime: () => 90},
+        {storage: {get: () => entries, set: (_key, value) => { entries = value; }}}
+    );
+    tick();
     assert.deepEqual(Array.from(entries, item => item.id), ['other']);
 });
 
@@ -217,35 +223,27 @@ test('SponsorBlock is not loaded for live streams', () => {
 test('watch progress records completion updates and retries after network errors', () => {
     let seconds = 20;
     const requests = [];
-    const context = {
-        document: {getElementById: id => ({textContent: JSON.stringify(id === 'video_data' ? {
-            id: 'dQw4w9WgXcQ', recommendation_tracking: true, length_seconds: 100,
-            recommendation_csrf_token: encodeURIComponent('token+/='),
-        } : {})})},
-        player: {played: () => ({length: 1, start: () => 0, end: () => seconds})},
-        helpers: {xhr: (...args) => requests.push(args)},
-    };
-    vm.runInNewContext(script('player.js').split('\nvar options =')[0], context);
-    context.maybe_record_recommendation_watch();
+    const tick = recommendationTracker(() => ({length: 1, start: () => 0, end: () => seconds}), requests);
+    tick();
     assert.equal(new URLSearchParams(requests[0][2].payload).get('watched_seconds'), '20');
     requests[0][3].on200({});
     seconds = 25;
-    context.maybe_record_recommendation_watch();
+    tick();
     assert.equal(requests.length, 1);
     seconds = 60;
-    context.maybe_record_recommendation_watch();
+    tick();
     requests[1][3].onTimeout();
-    context.maybe_record_recommendation_watch();
+    tick();
     assert.equal(requests.length, 3);
     requests[2][3].on200({});
     seconds = 90;
-    context.maybe_record_recommendation_watch();
+    tick();
     requests[3][3].on200({});
     seconds = 91;
-    context.maybe_record_recommendation_watch();
+    tick();
     assert.equal(requests.length, 4);
     seconds = 100;
-    context.maybe_record_recommendation_watch();
+    tick();
     assert.equal(new URLSearchParams(requests[4][2].payload).get('watched_seconds'), '100');
 });
 

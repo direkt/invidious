@@ -32,7 +32,7 @@ module WebVTT
     end
 
     private def timestamp_component(timestamp : Time::Span)
-      @io << timestamp.hours.to_s.rjust(2, '0')
+      @io << (timestamp.days * 24 + timestamp.hours).to_s.rjust(2, '0')
       @io << ':' << timestamp.minutes.to_s.rjust(2, '0')
       @io << ':' << timestamp.seconds.to_s.rjust(2, '0')
       @io << '.' << timestamp.milliseconds.to_s.rjust(3, '0')

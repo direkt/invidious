@@ -59,7 +59,7 @@ module Invidious::Channels::Community
   end
 
   def extract_channel_community(items, *, ucid, locale, format, thin_mode, is_single_post : Bool = false)
-    if message = items[0]["messageRenderer"]?
+    if message = items.first?.try &.["messageRenderer"]?
       error_message = (message["text"]["simpleText"]? ||
                        message["text"]["runs"]?.try &.[0]?.try &.["text"]?)
         .try &.as_s || ""
@@ -107,13 +107,9 @@ module Invidious::Channels::Community
                   end
                 end
 
-                if post["authorEndpoint"]?
-                  json.field "authorId", post["authorEndpoint"]["browseEndpoint"]["browseId"]
-                  json.field "authorUrl", post["authorEndpoint"]["commandMetadata"]["webCommandMetadata"]["url"].as_s
-                else
-                  json.field "authorId", ""
-                  json.field "authorUrl", ""
-                end
+                author_id = post.dig?("authorEndpoint", "browseEndpoint", "browseId").try &.as_s
+                json.field "authorId", author_id || ""
+                json.field "authorUrl", post.dig?("authorEndpoint", "commandMetadata", "webCommandMetadata", "url").try(&.as_s) || ""
 
                 published_text = post["publishedTimeText"]["runs"][0]["text"].as_s
                 published = decode_date(published_text.rchop(" (edited)"))
@@ -138,7 +134,7 @@ module Invidious::Channels::Community
                 json.field "likeCount", like_count
                 json.field "replyCount", reply_count
                 json.field "commentId", post["postId"]? || post["commentId"]? || ""
-                json.field "authorIsChannelOwner", post["authorEndpoint"]["browseEndpoint"]["browseId"] == ucid
+                json.field "authorIsChannelOwner", !author_id.nil? && author_id == ucid
 
                 if attachment = post["backstageAttachment"]?
                   json.field "attachment" do

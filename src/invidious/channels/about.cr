@@ -150,18 +150,14 @@ module Invidious::Channels::About
 
     tab_names = tab_names.reject { |name| name == "shorts" }
 
-    description = !description_node.nil? ? description_node.as_s : ""
-    description_html = HTML.escape(description)
-
-    if !description_node.nil?
-      if description_node.as_h?.nil?
-        description_node = text_to_parsed_content(description_node.as_s)
-      end
+    if description_node && description_node.as_h?
+      description = extract_text(description_node) || ""
       description_html = parse_content(description_node)
-      if description_html == "" && description != ""
-        description_html = HTML.escape(description)
-      end
+    else
+      description = description_node.try(&.as_s?) || ""
+      description_html = description.empty? ? "" : parse_content(text_to_parsed_content(description))
     end
+    description_html = HTML.escape(description) if description_html.empty?
 
     sub_count = 0
     pronouns = nil

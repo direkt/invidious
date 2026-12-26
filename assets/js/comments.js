@@ -55,7 +55,6 @@ function show_youtube_replies(event) {
 function get_youtube_comments() {
     var comments = document.getElementById('comments');
 
-    var fallback = comments.innerHTML;
     comments.innerHTML = spinnerHTML;
 
     var baseUrl = video_data.base_url || '/api/v1/comments/'+ video_data.id
@@ -68,20 +67,9 @@ function get_youtube_comments() {
         url += '&ucid=' + video_data.ucid
     }
 
-    var onNon200 = function (xhr) {
-        if (!video_data.comments_enabled) {
-            comments.innerHTML = `
-            <div id="comments-turned-off-on-video-message" class="h-box v-box">
-                <p><b>${video_data.comments_youtube_disabled_text}</b></p>
-            </div>`;
-        } else {
-            comments.innerHTML = fallback; 
-        }
-
-    };
-
-    if (video_data.params.comments[1] === 'youtube')
-        onNon200 = function (xhr) {};
+    function showError() {
+        comments.textContent = video_data.comments_error_text;
+    }
 
     helpers.xhr('GET', url, {retries: 5, entity_name: 'comments'}, {
         on200: function (response) {
@@ -103,13 +91,8 @@ function get_youtube_comments() {
             comments.innerHTML = commentInnerHtml;
             comments.children[0].children[0].children[0].onclick = toggle_comments;
         },
-        onNon200: onNon200, // declared above
-        onError: function (xhr) {
-            comments.innerHTML = spinnerHTML;
-        },
-        onTimeout: function (xhr) {
-            comments.innerHTML = spinnerHTML;
-        }
+        onNon200: showError,
+        onTotalFail: showError
     });
 }
 

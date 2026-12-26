@@ -21,10 +21,6 @@ module Invidious::Routes::Embed
       end
 
       url = "/embed/#{first_playlist_video.id}?#{env.params.query}"
-
-      if env.params.query.size > 0
-        url += "?#{env.params.query}"
-      end
     else
       url = "/"
     end
@@ -109,7 +105,9 @@ module Invidious::Routes::Embed
       end
 
       return env.redirect url
-    when id.size > 11
+    end
+
+    if id.size > 11
       url = "/embed/#{id[0, 11]}"
 
       if env.params.query.size > 0

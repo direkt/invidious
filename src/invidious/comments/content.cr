@@ -15,7 +15,7 @@ def text_to_parsed_content(text : String) : JSON::Any
     line.scan(/https?:\/\/[^ ]*/).each do |url_match|
       # Retrieve last node and update node without match
       last_node = current_nodes[-1].as_h
-      splitted_last_node = last_node["text"].as_s.split(url_match[0])
+      splitted_last_node = last_node["text"].as_s.split(url_match[0], 2)
       last_node["text"] = JSON.parse(splitted_last_node[0].to_json)
       # Create new node with match and navigation infos
       current_node = {"text" => url_match[0], "navigationEndpoint" => {"urlEndpoint" => {"url" => url_match[0]}}}

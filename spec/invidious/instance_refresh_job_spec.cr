@@ -69,3 +69,44 @@ Spectator.describe Invidious::Jobs::InstanceListRefreshJob do
     expect(job.probe_waits).to be_empty
   end
 end
+
+class Invidious::Jobs::InstanceListRefreshJob
+  module HTTP
+    class Client
+      class_property body = ""
+      class_property? closed = false
+      setter connect_timeout : Time::Span = 0.seconds
+      setter dns_timeout : Time::Span = 0.seconds
+
+      def initialize(uri)
+        Client.closed = false
+      end
+
+      def get(path)
+        ::HTTP::Client::Response.new(200, Client.body)
+      end
+
+      def close
+        Client.closed = true
+      end
+    end
+  end
+
+  def probe_fetch(body)
+    HTTP::Client.body = body
+    fetch_instances
+  end
+end
+
+Spectator.describe Invidious::Jobs::InstanceListRefreshJob do
+  it "rejects non-list payloads and can fetch the next list" do
+    job = described_class.new
+    expect(job.probe_fetch("{}")).to be_empty
+    expect(job.probe_fetch(%(["next"])).first.as_s).to eq("next")
+  end
+
+  it "closes the HTTP client even if the response is not valid JSON" do
+    expect(described_class.new.probe_fetch("{")).to be_empty
+    expect(Invidious::Jobs::InstanceListRefreshJob::HTTP::Client.closed?).to be_true
+  end
+end

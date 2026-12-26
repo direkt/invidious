@@ -290,7 +290,7 @@ module Invidious::Routes::API::Manifest
   end
 
   private def self.rewrite_hls_sq(url : String, sq : Int64) : String
-    rewritten = url.gsub(/\/sq\/\d+\//) { "/sq/#{sq}/" }
+    rewritten = url.gsub(/\/sq\/\d+(?=[\/?#]|$)/) { "/sq/#{sq}" }
     rewritten.gsub(/([?&]sq=)\d+/) do |match|
       prefix = match.split("=", limit: 2)[0]
       "#{prefix}=#{sq}"

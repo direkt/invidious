@@ -10,8 +10,22 @@ require "../../src/invidious/user/users"
 require "../../src/invidious/search/filters"
 require "../../src/invidious/search/query"
 require "../../src/invidious/search/processors"
+require "../../src/invidious/database/base"
 require "../../src/invidious/database/channels"
 require "../../src/invidious/database/users"
+require "../../src/invidious/database/playlists"
+require "../../src/invidious/user/imports"
+
+module Invidious::User::Import
+  def self.get_batch_channels(channels)
+    channels
+  end
+
+  def self.get_video(id, refresh = true) : Video
+    raise "Import tests must not contact YouTube"
+  end
+end
+
 require "../../src/invidious/database/subscription_groups"
 require "../../src/invidious/database/sessions"
 require "../../src/invidious/database/nonces"
@@ -55,6 +69,56 @@ end
 Spectator.describe "Custom database features" do
   before_each do
     reset_review_database
+  end
+
+  it "repairs playlist schema without rewriting legacy ownership before migration" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    PG_DB.exec("DROP TABLE playlist_subscriptions")
+    PG_DB.exec("ALTER TABLE playlists DROP COLUMN subscribed")
+    PG_DB.exec("INSERT INTO playlists (id, author) VALUES ('PLold', 'legacy')")
+    Invidious::Database.check_table("playlists", InvidiousPlaylist, extra_columns: ["subscribed"])
+    Invidious::Database.check_table("playlist_subscriptions")
+    expect(PG_DB.query_one("SELECT author FROM playlists WHERE subscribed IS NULL", as: String)).to eq("legacy")
+  end
+
+  it "updates the playlist webhook subscription time after migration" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    PG_DB.exec("INSERT INTO playlists (id) VALUES ('PLtest')")
+    Invidious::Database::Playlists.update_subscription_time("PLtest")
+    expect(PG_DB.query_one("SELECT subscribed IS NOT NULL FROM playlists", as: Bool)).to be_true
+  end
+
+  it "applies the viewer's sort across page boundaries" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user
+    Invidious::Database::Users.insert(user)
+    PG_DB.exec <<-SQL
+      INSERT INTO channel_videos (id,title,published,updated,ucid,author,length_seconds,live_now)
+      VALUES ('a','Apple',now()-interval '1 day',now(),'channel-a','Zoo',600,false),
+             ('z','Zebra',now(),now(),'channel-b','Alpha',600,false)
+      SQL
+    {"alphabetically" => "a", "alphabetically - reverse" => "z", "channel name" => "z",
+     "channel name - reverse" => "a", "published - reverse" => "a", "published" => "z"}.each do |sort, first|
+      user.preferences = Preferences.from_json({sort: sort, latest_only: false}.to_json)
+      ids = [1, 2].flat_map do |page|
+        Invidious::User::Users.get_grouped_subscription_feed(user, user.subscriptions, 1, page)[0].map(&.id)
+      end
+      expect(ids).to eq([first, first == "a" ? "z" : "a"])
+    end
+  end
+
+  it "rejects an oversized Takeout playlist before creating it" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    csv = "Video Id,Time Added\n" + "dQw4w9WgXcQ,now\n" * (CONFIG.playlist_length_limit + 1)
+    expect { Invidious::User::Import.parse_playlist_export_csv(review_user, "Test", csv) }.to raise_error(InfoException, /more than/)
+    expect(PG_DB.query_one("SELECT count(*) FROM playlists", as: Int64)).to eq(0_i64)
+  end
+
+  it "rejects a JSON playlist one entry beyond the limit before creating it" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    item = {title: "Test", description: "", privacy: "Private", videos: Array.new(CONFIG.playlist_length_limit + 1, "dQw4w9WgXcQ")}
+    expect { Invidious::User::Import.from_invidious(review_user, {playlists: [item]}.to_json) }.to raise_error(InfoException, /more than/)
+    expect(PG_DB.query_one("SELECT count(*) FROM playlists", as: Int64)).to eq(0_i64)
   end
 
   it "initializes the recommendation schema on fresh check_tables startup" do

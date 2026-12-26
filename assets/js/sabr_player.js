@@ -691,14 +691,15 @@ var SABRPlayer = (function () {
         if (!format && itag === 139) format = audioFormats.find(function (f) { return f.itag === 140; });
 
         // Leave a rendition whose audio metadata is incomplete as it is.
-        if (format && (!isFinite(format.audio_channels) || (itag !== 139 && !isFinite(format.audio_sample_rate)) ||
+        var useFallbackRate = itag === 139 && format && format.itag === 140;
+        if (format && (!Number.isFinite(format.audio_channels) || (!useFallbackRate && !Number.isFinite(format.audio_sample_rate)) ||
             !MIME_TYPE_CODECS_REGEX.test(format.mime_type || ''))) {
           format = null;
         }
         // A variant that already has an audio group is left as it is
         if (format && /[:,]AUDIO=/.test(lines[i])) format = null;
         if (format) {
-          var sampleRate = itag === 139 && format.itag !== 139 ? ITAG_139_SAMPLE_RATE : format.audio_sample_rate.toFixed(0);
+          var sampleRate = useFallbackRate ? ITAG_139_SAMPLE_RATE : format.audio_sample_rate.toFixed(0);
           var codec = format.mime_type.match(MIME_TYPE_CODECS_REGEX)[1];
           var groupId = codec.split('.', 1)[0] + '-' + format.audio_channels + '-' + (sampleRate || 0);
           var mediaLine = '#EXT-X-MEDIA:TYPE=AUDIO,' +
