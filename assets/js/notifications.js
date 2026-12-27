@@ -7,14 +7,18 @@ const STORAGE_KEY_STREAM = 'stream';
 const STORAGE_KEY_NOTIF_COUNT = 'notification_count';
 
 var notifications, delivered;
+var notification_page = {};
 var notifications_mock = { close: function () { } };
 
 function get_subscriptions() {
+    var page = notification_page;
     helpers.xhr('GET', '/api/v1/auth/subscriptions', {
         retries: 5,
         entity_name: 'subscriptions'
     }, {
-        on200: create_notification_stream
+        on200: function (subscriptions) {
+            if (page && page === notification_page) create_notification_stream(subscriptions);
+        }
     });
 }
 
@@ -64,10 +68,15 @@ function create_notification_stream(subscriptions) {
         }
     };
 
+    var stream = notifications;
+    var page = notification_page;
     notifications.addEventListener('error', function (e) {
+        if (notifications !== stream) return;
         console.warn('Something went wrong with notifications, trying to reconnect...');
         notifications = notifications_mock;
-        setTimeout(get_subscriptions, 1000);
+        setTimeout(function () {
+            if (page === notification_page) get_subscriptions();
+        }, 1000);
     });
 
     notifications.stream();
@@ -87,9 +96,10 @@ function update_ticker_count() {
 }
 
 function start_stream_if_needed() {
+    var page = notification_page;
     // random wait for other tabs set 'stream' flag
     setTimeout(function () {
-        if (!helpers.storage.get(STORAGE_KEY_STREAM)) {
+        if (page && page === notification_page && !notifications && !helpers.storage.get(STORAGE_KEY_STREAM)) {
             // if no one set 'stream', set it by yourself and start stream
             helpers.storage.set(STORAGE_KEY_STREAM, true);
             notifications = notifications_mock;
@@ -124,7 +134,20 @@ addEventListener('load', function () {
     start_stream_if_needed();
 });
 
-addEventListener('unload', function () {
-    // let chance to other tabs to be a streamer via firing 'storage' event
-    if (notifications) helpers.storage.remove(STORAGE_KEY_STREAM);
+// Release the connection on navigation, including back/forward cache entries.
+// Detach first so aborting the stream cannot schedule a reconnect.
+addEventListener('pagehide', function () {
+    notification_page = null;
+    var stream = notifications;
+    notifications = null;
+    if (stream) {
+        helpers.storage.remove(STORAGE_KEY_STREAM);
+        stream.close();
+    }
+});
+
+addEventListener('pageshow', function (event) {
+    if (!event.persisted) return;
+    notification_page = {};
+    start_stream_if_needed();
 });

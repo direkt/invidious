@@ -435,3 +435,30 @@ test('SABR retries post the updated playback cookie with the same headers and ca
     assert.equal(requests[1].signal, requests[0].signal);
     assert.deepEqual([...requests[1].headers], [...requests[0].headers]);
 });
+
+test('leaving a feed closes notifications and ignores callbacks from previous views', () => {
+    const {context, elements, listener, storage, requests} = page({});
+    elements.notification_data = {textContent: '{}'};
+    const timers = [];
+    context.setTimeout = fn => timers.push(fn);
+    let active = 0;
+    context.SSE = class {
+        addEventListener(name, fn) { this[name] = fn; }
+        stream() { active++; }
+        close() { active--; this.error(); }
+    };
+    vm.runInNewContext(script('notifications.js'), context);
+    listener.load();
+    timers.shift()();
+    listener.pagehide();
+    listener.pageshow({persisted: true});
+    timers.shift()();
+    requests[0][3].on200([]);
+    assert.equal(active, 0);
+    requests[1][3].on200([]);
+    assert.equal(active, 1);
+    listener.pagehide();
+    assert.equal(active, 0);
+    assert.equal(storage.stream, undefined);
+    assert.equal(timers.length, 0);
+});

@@ -57,7 +57,7 @@
         <%= rendered "components/item" %>
     <% end %>
 </div>
-<script src="/js/watched_indicator.js"></script>
+<script defer src="/js/watched_indicator.js?v=<%= ASSET_COMMIT %>"></script>
 <%=
   IV::Frontend::Pagination.nav_ctoken(locale,
     base_url: show_all ? all_url : unwatched_url,

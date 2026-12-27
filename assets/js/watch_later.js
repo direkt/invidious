@@ -43,10 +43,10 @@
         add(entry); return true;
     }
 
-    function updateButtonState(btn) {
+    function updateButtonState(btn, savedIds) {
         var id = btn.getAttribute('data-watch-later-id');
         if (!id) return;
-        var saved = has(id);
+        var saved = savedIds.has(id);
         btn.setAttribute('aria-pressed', saved ? 'true' : 'false');
         var icon = btn.querySelector('i.icon');
         if (icon) {
@@ -59,7 +59,12 @@
 
     function refreshAllButtons() {
         var btns = document.querySelectorAll('[data-watch-later-id]');
-        for (var i = 0; i < btns.length; i++) updateButtonState(btns[i]);
+        if (!btns.length) return;
+        var savedIds = new Set();
+        read().forEach(function (entry) {
+            if (entry) savedIds.add(entry.id);
+        });
+        for (var i = 0; i < btns.length; i++) updateButtonState(btns[i], savedIds);
     }
 
     document.addEventListener('click', function (ev) {

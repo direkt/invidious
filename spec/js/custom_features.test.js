@@ -395,6 +395,25 @@ test('changing the Must Watch channel submits the feed filter', () => {
     assert.equal(submissions, 1);
 });
 
+test('feed progress reads playback history once and skips unwatched pages', () => {
+    const indicators = [];
+    let reads = 0;
+    const context = {
+        document: {querySelectorAll: () => indicators},
+        helpers: {storage: {get(key) {
+            assert.equal(key, 'save_player_pos');
+            reads++;
+            return {partial: 30};
+        }}},
+    };
+    vm.runInNewContext(script('watched_indicator.js'), context);
+    assert.equal(reads, 0);
+    for (const id of ['partial', 'finished']) indicators.push({dataset: {id, length: '100'}, style: {}});
+    vm.runInNewContext(script('watched_indicator.js'), context);
+    assert.equal(reads, 1);
+    assert.deepEqual(indicators.map(item => item.style.width), ['30%', '100%']);
+});
+
 const view = name => fs.readFileSync(path.join(__dirname, '../../src/invidious/views', name), 'utf8');
 
 test('watch pages share the release-versioned playlist widget with playlist pages', () => {
@@ -405,6 +424,7 @@ test('watch pages share the release-versioned playlist widget with playlist page
 test('Watch Later buttons use visible, distinct bundled icons before and after saving', () => {
     const css = fs.readFileSync(path.join(__dirname, '../../assets/css/ionicons.min.css'), 'utf8');
     let entries = [];
+    let reads = 0;
     const buttons = ['watch.ecr', 'components/item.ecr'].map(page => {
         const glyph = view(page).match(/data-watch-later-id=[\s\S]*?<i class="icon ([^"]+)"/)[1];
         const classes = new Set([glyph]);
@@ -418,9 +438,10 @@ test('Watch Later buttons use visible, distinct bundled icons before and after s
     const context = {
         window: {},
         document: {getElementById: () => null, querySelectorAll: () => buttons, addEventListener() {}},
-        helpers: {storage: {get: () => entries}},
+        helpers: {storage: {get() { reads++; return entries; }}},
     };
     vm.runInNewContext(script('watch_later.js'), context);
+    assert.equal(reads, 1);
     for (const button of buttons) {
         assert.deepEqual([...button.classes], [button.glyph]);
         assert.ok(css.includes('.' + button.glyph + ':before{content:'), button.glyph);
