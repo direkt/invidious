@@ -34,7 +34,7 @@ FORM_TESTS = {
   "or"    => I18next::Plurals::PluralForms::Special_Odia,
   "pl"    => I18next::Plurals::PluralForms::Special_Polish_Kashubian,
   "pt"    => I18next::Plurals::PluralForms::Special_French_Portuguese,
-  "pt-PT" => I18next::Plurals::PluralForms::Single_gt_one,
+  "pt-PT" => I18next::Plurals::PluralForms::Special_Spanish_Italian,
   "pt-BR" => I18next::Plurals::PluralForms::Special_French_Portuguese,
   "ro"    => I18next::Plurals::PluralForms::Special_Romanian,
   "sk"    => I18next::Plurals::PluralForms::Special_Czech_Slovak,
@@ -175,10 +175,10 @@ SUFFIX_TESTS = {
     {num: 9_000_000, suffix: "_1"},
   ],
   "pt-PT" => [
-    {num: 0, suffix: ""},
-    {num: 1, suffix: ""},
-    {num: 10, suffix: "_plural"},
-    {num: 9_000_000, suffix: "_plural"},
+    {num: 0, suffix: "_2"},
+    {num: 1, suffix: "_0"},
+    {num: 10, suffix: "_2"},
+    {num: 9_000_000, suffix: "_1"},
   ],
   "ro" => [
     {num: 0, suffix: "_1"},

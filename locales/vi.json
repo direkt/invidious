@@ -330,8 +330,8 @@
     "search_filters_features_option_hdr": "HDR",
     "Current version: ": "Phiên bản hiện tại: ",
     "search_filters_title": "Bộ lọc",
-    "generic_playlists_count": "{{count}} danh sách phát",
-    "generic_views_count": "{{count}} lượt xem",
+    "generic_playlists_count_0": "{{count}} danh sách phát",
+    "generic_views_count_0": "{{count}} lượt xem",
     "View `x` comments": {
         "": "Xem `x` bình luận",
         "([^.,0-9]|^)1([^.,0-9]|$)": "Hiển thị `x`bình luận"

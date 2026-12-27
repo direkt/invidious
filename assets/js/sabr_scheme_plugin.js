@@ -638,7 +638,6 @@
 
   function setupSabrScheme(sabrData, getPlayer, getManifest, getWidth, getHeight, mintPoToken) {
     var ShakaAbortableOperation = shaka().util.AbortableOperation;
-    var ShakaError = shaka().util.Error;
     var protos = gv().protos;
     var utils = gv().utils;
     var base64ToU8 = utils.base64ToU8;

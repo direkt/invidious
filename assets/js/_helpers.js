@@ -24,7 +24,7 @@ Math.sign = Math.sign || function(x) {
     if (!x) return x; // 0 and NaN
     return x > 0 ? 1 : -1;
 };
-if (!window.hasOwnProperty('HTMLDetailsElement') && !window.hasOwnProperty('mockHTMLDetailsElement')) {
+if (!Object.prototype.hasOwnProperty.call(window, 'HTMLDetailsElement') && !Object.prototype.hasOwnProperty.call(window, 'mockHTMLDetailsElement')) {
     window.mockHTMLDetailsElement = true;
     const style = 'details:not([open]) > :not(summary) {display: none}';
     document.head.appendChild(document.createElement('style')).textContent = style;

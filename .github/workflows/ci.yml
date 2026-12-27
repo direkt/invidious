@@ -18,9 +18,6 @@ on:
       - .editorconfig
 
       - screenshots/*
-      - assets/**
-      - locales/*
-      - config/**
       - .github/ISSUE_TEMPLATE/*
       - kubernetes/**
 
@@ -85,7 +82,7 @@ jobs:
       - name: Install Shards
         run: |
           if ! shards check; then
-            shards install --skip-postinstall --skip-executables
+            shards install --frozen --skip-postinstall --skip-executables
           fi
 
       - name: Identify the Crystal build
@@ -183,11 +180,60 @@ jobs:
         if: success() || steps.test.conclusion == 'failure'
         run: docker compose -f docker-compose.ci.yml logs
 
-  lint:
-
+  workflows:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
 
-    continue-on-error: true
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm test
+
+  regressions:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg14
+        env:
+          POSTGRES_DB: invidious_review
+          POSTGRES_PASSWORD: ci_test_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d invidious_review"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: crystal-lang/install-crystal@v1.10.0
+        with:
+          crystal: 1.22.3
+      - run: sudo apt-get install -y libsqlite3-dev
+      - run: shards install --frozen --skip-postinstall --skip-executables
+      - run: python3 -B -m unittest discover -s spec/scripts -v
+      # Each suite defines its own stubs and resets the disposable schema.
+      # Compile separately and run sequentially, including future suites.
+      - name: Test routes, migrations and background jobs
+        env:
+          INVIDIOUS_TEST_DATABASE_URL: postgres://postgres:ci_test_only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/invidious_review
+        shell: bash
+        run: |
+          for suite in spec/integration/*.check.cr; do
+            crystal spec "$suite"
+          done
+
+  lint:
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v7
@@ -210,7 +256,7 @@ jobs:
       - name: Install Shards
         run: |
           if ! shards check; then
-            shards install
+            shards install --frozen --skip-postinstall --skip-executables
           fi
 
       - name: Check Crystal formatter compliance
@@ -222,4 +268,4 @@ jobs:
           fi
 
       - name: Run Ameba linter
-        uses: crystal-ameba/github-action@v1
+        run: crystal run lib/ameba/src/cli.cr

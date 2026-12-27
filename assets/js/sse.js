@@ -64,7 +64,7 @@ var SSE = function (url, options) {
     e.source = this;
 
     var onHandler = 'on' + e.type;
-    if (this.hasOwnProperty(onHandler)) {
+    if (Object.prototype.hasOwnProperty.call(this, onHandler)) {
       this[onHandler].call(this, e);
       if (e.defaultPrevented) {
         return false;

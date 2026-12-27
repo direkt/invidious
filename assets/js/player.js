@@ -264,7 +264,7 @@ function patch_vtt_thumbnails_plugin(plugin) {
         this.lastStyle = currentStyle;
 
         for (var style in currentStyle) {
-            if (currentStyle.hasOwnProperty(style)) {
+            if (Object.prototype.hasOwnProperty.call(currentStyle, style)) {
                 this.thumbnailHolder.style[style] = currentStyle[style];
             }
         }
@@ -1209,7 +1209,7 @@ function set_time_percent(percent) {
 
 function play()  { player.play(); }
 function pause() { player.pause(); }
-function stop()  { player.pause(); player.currentTime(0); }
+function stop_playback() { player.pause(); player.currentTime(0); }
 function toggle_play() { player.paused() ? play() : pause(); }
 
 const toggle_captions = (function () {
@@ -1386,8 +1386,7 @@ addEventListener('keydown', function (e) {
         return;
     }
     // See https://github.com/ctd1500/videojs-hotkeys/blob/bb4a158b2e214ccab87c2e7b95f42bc45c6bfd87/videojs.hotkeys.js#L310-L313
-    const isPlayerFocused = false
-        || e.target === document.querySelector('.video-js')
+    const isPlayerFocused = e.target === document.querySelector('.video-js')
         || e.target === document.querySelector('.vjs-tech')
         || e.target === document.querySelector('.iframeblocker')
         || e.target === document.querySelector('.vjs-control-bar')
@@ -1410,7 +1409,7 @@ addEventListener('keydown', function (e) {
 
         case 'MediaPlay':  action = play; break;
         case 'MediaPause': action = pause; break;
-        case 'MediaStop':  action = stop; break;
+        case 'MediaStop':  action = stop_playback; break;
 
         case 'ArrowUp':
             if (isPlayerFocused) action = change_volume.bind(this, 0.1);
@@ -1447,13 +1446,14 @@ addEventListener('keydown', function (e) {
         case '6':
         case '7':
         case '8':
-        case '9':
+        case '9': {
             // Ignore numpad numbers
             if (code > 57) break;
 
             const percent = (code - 48) * 10;
             action = set_time_percent.bind(this, percent);
             break;
+        }
 
         case 'c': action = toggle_captions; break;
         case 'f': action = toggle_fullscreen; break;

@@ -3,12 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "bundle-sabr": "node scripts/bundle-sabr-libs.js"
+    "bundle-sabr": "node scripts/bundle-sabr-libs.js",
+    "lint": "eslint assets/js",
+    "test": "node --test spec/js/*.test.js"
   },
   "dependencies": {
     "googlevideo": "5.2.0"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "@eslint/js": "^10.0.1",
+    "esbuild": "0.28.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
   }
 }

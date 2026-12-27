@@ -79,7 +79,7 @@ test('live HLS leaves incomplete itag 139 alone and still supports the 140 fallb
     assert.match(new TextDecoder().decode(context.patch(data, [{...format, itag: 140}])), /SAMPLE-RATE=22050/);
 });
 
-function playback({sabr = false, query = '', projection, save = true, track = false, live = false} = {}) {
+function playback({position = 40, sabr = false, query = '', projection, save = true, track = false, live = false} = {}) {
     const data = {
         id: 'video', length_seconds: 100, vr: !!projection, projection_type: projection,
         params: {vr_mode: true, save_player_pos: save, video_start: query ? 10 : 0},
@@ -87,6 +87,7 @@ function playback({sabr = false, query = '', projection, save = true, track = fa
     };
     const fixture = page(data);
     const {context} = fixture;
+    fixture.storage.save_player_pos.video = position;
     context.location.search = query;
     const noop = () => {};
     const events = new EventTarget();
@@ -118,6 +119,32 @@ function playback({sabr = false, query = '', projection, save = true, track = fa
     return {...fixture, video, projections, tick, components};
 }
 
+test('the fullscreen shortcut exits native fullscreen before using Video.js', () => {
+    const {context, listener, video} = playback();
+    const calls = [];
+    context.document.fullscreenElement = video;
+    context.document.querySelector = selector => selector === '#player_html5_api' ? video : null;
+    context.document.exitFullscreen = () => calls.push('native');
+    context.player.isFullscreen = () => false;
+    context.player.requestFullscreen = () => calls.push('videojs');
+    const event = {target: {tagName: 'VIDEO'}, key: 'f', preventDefault() {}};
+    listener.keydown(event);
+    context.document.fullscreenElement = null;
+    listener.keydown(event);
+    assert.deepEqual(calls, ['native', 'videojs']);
+});
+
+test('MediaStop pauses and rewinds without replacing the browser stop function', () => {
+    const {context, listener, video} = playback();
+    let paused = false;
+    context.player.pause = () => { paused = true; };
+    video.currentTime = 30;
+    listener.keydown({target: {tagName: 'VIDEO'}, key: 'MediaStop', preventDefault() {}});
+    assert.equal(paused, true);
+    assert.equal(video.currentTime, 0);
+    assert.equal(context.stop, undefined);
+});
+
 test('VR starts once with the source projection', () => {
     assert.deepEqual(playback({projection: 'EQUIRECTANGULAR'}).projections, ['equirectangular']);
     assert.deepEqual(playback({projection: 'MESH'}).projections, ['EAC']);
@@ -131,6 +158,54 @@ test('next shortcuts ignore a missing embed handler and still call the watch han
     context.next_video = () => next++;
     listener.keydown({...event, key: 'N'});
     assert.equal(next, 1);
+});
+
+test('finished videos restart while an unfinished video resumes', () => {
+    assert.equal(playback({position: 95}).video.currentTime, 0);
+    assert.equal(playback({position: 60}).video.currentTime, 60);
+});
+
+test('relative and external links follow backward seeks and clear stale timestamps', () => {
+    const {elements, tick} = playback();
+    const embed = elements['link-iv-embed'] = {getAttribute: () => '/embed/video?start=50'};
+    const watch = elements['link-yt-watch'] = {getAttribute: () => 'https://youtube.com/watch?v=video&t=50'};
+    for (const time of [60, 15, 0]) {
+        tick(time);
+        for (const link of [embed, watch]) {
+            const url = new URL(link.href);
+            assert.equal(url.origin, link === embed ? 'https://test' : 'https://youtube.com');
+            assert.equal(url.searchParams.get('t'), time ? String(time) : null);
+            assert.equal(url.searchParams.has('start'), false);
+        }
+    }
+});
+
+test('the notification ticker reads the count even when another tab owns the stream', () => {
+    const {context, elements, storage, listener} = page({});
+    elements.notification_data = {textContent: '{}'};
+    elements.notification_ticker = {};
+    storage.stream = true;
+    storage.notification_count = 7;
+    vm.runInNewContext(script('notifications.js'), context);
+    listener.storage({key: 'notification_count'});
+    assert.match(elements.notification_ticker.innerHTML, />7<\/span>/);
+    storage.notification_count = 0;
+    listener.storage({key: 'notification_count'});
+    assert.doesNotMatch(elements.notification_ticker.innerHTML, /notification_count/);
+});
+
+test('continuation pages render a localized previous button in both directions', () => {
+    for (const rtl of [true, false]) {
+        const {context, elements, listener} = page({});
+        context.document.location = 'https://test/search?continuation=abc';
+        elements['pagination-data'] = {textContent: JSON.stringify({is_rtl: rtl, prev_page: 'Previous'})};
+        const container = {getElementsByClassName: () => [{addEventListener() {}}]};
+        context.document.getElementsByClassName = name => name === 'page-prev-container' ? [container] : [];
+        vm.runInNewContext(script('pagination.js'), context);
+        listener.DOMContentLoaded();
+        assert.match(container.innerHTML, /Previous/);
+        assert.match(container.innerHTML, rtl ? /arrow-forward/ : /arrow-back/);
+    }
 });
 
 test('all explicit timestamps override saved classic playback time', () => {
