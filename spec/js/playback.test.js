@@ -79,10 +79,10 @@ test('live HLS leaves incomplete itag 139 alone and still supports the 140 fallb
     assert.match(new TextDecoder().decode(context.patch(data, [{...format, itag: 140}])), /SAMPLE-RATE=22050/);
 });
 
-function playback({position = 40, sabr = false, query = '', projection, save = true, track = false, live = false} = {}) {
+function playback({position = 40, sabr = false, query = '', projection, save = true, track = false, live = false, quality} = {}) {
     const data = {
         id: 'video', length_seconds: 100, vr: !!projection, projection_type: projection,
-        params: {vr_mode: true, save_player_pos: save, video_start: query ? 10 : 0},
+        params: {quality, vr_mode: true, save_player_pos: save, video_start: query ? 10 : 0},
         recommendation_tracking: track, recommendation_csrf_token: 'token', live_now: live,
     };
     const fixture = page(data);
@@ -94,6 +94,7 @@ function playback({position = 40, sabr = false, query = '', projection, save = t
     const video = {currentTime: 0, readyState: 1, addEventListener: events.addEventListener.bind(events)};
     const projections = [];
     const player = {
+        reloadSourceOnError: noop, httpSourceSelector: noop,
         on: video.addEventListener, ready: noop, volume: noop, playbackRate: noop, markers: noop,
         textTracks: () => ({on: noop}), vttThumbnails: noop, crossOrigin: noop,
         vr: options => projections.push(options.projection),
@@ -116,8 +117,36 @@ function playback({position = 40, sabr = false, query = '', projection, save = t
         video.played = {length: 1, start: () => 0, end: () => played};
         events.dispatchEvent(new Event('timeupdate'));
     }
-    return {...fixture, video, projections, tick, components};
+    return {...fixture, video, projections, tick, components, events};
 }
+
+test('DASH retries only the latest pending seek once and cancels on completion or teardown', () => {
+    const {context, events, video} = playback({quality: 'dash'});
+    const timers = new Set();
+    context.setTimeout = fn => { timers.add(fn); return fn; };
+    context.clearTimeout = fn => timers.delete(fn);
+    const retries = [];
+    context.player.tech_ = {vhs: {setCurrentTime: time => retries.push(time)}};
+    context.player.seeking = () => true;
+    context.player.readyState = () => 1;
+    const emit = name => events.dispatchEvent(new Event(name));
+
+    emit('seeking');
+    video.currentTime = 7100;
+    emit('seeking');
+    assert.equal(timers.size, 1);
+    const [retry] = timers;
+    timers.delete(retry);
+    retry();
+    assert.deepEqual(retries, [7100]);
+    assert.equal(timers.size, 0);
+
+    for (const event of ['seeked', 'loadstart', 'error', 'dispose']) {
+        emit('seeking');
+        emit(event);
+        assert.equal(timers.size, 0);
+    }
+});
 
 test('the fullscreen shortcut exits native fullscreen before using Video.js', () => {
     const {context, listener, video} = playback();

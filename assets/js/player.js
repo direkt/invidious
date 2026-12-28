@@ -757,7 +757,33 @@ player.on('error', function () {
     }
 });
 
+// VHS can disable request timeouts on the lowest enabled rendition. A stuck
+// segment then leaves the seek pending without triggering reloadSourceOnError.
+function watch_dash_seeks(player) {
+    var timer;
+    function cancel() {
+        clearTimeout(timer);
+    }
+
+    player.on('seeking', function () {
+        cancel();
+        timer = setTimeout(function () {
+            if (!player.seeking() || player.readyState() >= 3) return;
+            var vhs = player.tech_ && player.tech_.vhs;
+            if (vhs && typeof vhs.setCurrentTime === 'function') {
+                // Restart unbuffered requests once without issuing another media seek.
+                vhs.setCurrentTime(player.currentTime());
+            }
+        }, 12000);
+    });
+    player.on('seeked', cancel);
+    player.on('loadstart', cancel);
+    player.on('error', cancel);
+    player.on('dispose', cancel);
+}
+
 if (video_data.params.quality === 'dash') {
+    if (!video_data.live_now && !video_data.params.listen) watch_dash_seeks(player);
     player.reloadSourceOnError({
         errorInterval: 10
     });
