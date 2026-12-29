@@ -625,6 +625,7 @@ module Invidious::Recommendations
     parts << "alg:personalized_v12"
     parts << CONFIG.semantic_recommendations_enabled.to_s
     parts << feed_mode
+    parts << page_targets(100, feed_mode).values.join(",") if feed_mode == "explore"
     parts << (Time.utc.to_unix // 86400).to_s
     parts << user.preferences.locale
     parts << user.preferences.region.to_s

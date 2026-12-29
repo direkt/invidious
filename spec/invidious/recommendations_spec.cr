@@ -80,7 +80,7 @@ Spectator.describe "Recommendation page mixing and taste profiles" do
     end
     mixed = Invidious::Recommendations.mix_pages(history + discovery, 20, Hash(String, Bool).new(false), "explore")
     mixed.first(80).each_slice(20) do |page|
-      expect(page.count { |candidate| candidate.source == "semantic" }).to eq(18)
+      expect(page.count { |candidate| candidate.source == "semantic" }).to eq(19)
     end
     expect(mixed.map(&.item.id).uniq!.size).to eq(140)
   end
@@ -176,10 +176,10 @@ Spectator.describe "Personalized page selection" do
     {
       "familiar" => [70, 20, 7, 3],
       "balanced" => [35, 20, 5, 40],
-      "explore"  => [10, 10, 5, 75],
+      "explore"  => [4, 4, 2, 90],
     }.each do |mode, expected|
       sources = ["history", "semantic", "explore_search", "trending"]
-      cards = sources.reverse.flat_map { |source| ranked_cards(source, 150, source == "trending" ? 90 : 45) }
+      cards = sources.reverse.flat_map { |source| ranked_cards(source, 180, source == "trending" ? 90 : 45) }
       mixed = Invidious::Recommendations.mix_pages(cards, 100, Hash(String, Bool).new(false), mode, 200)
       expect(mixed.size).to eq(200)
       mixed.each_slice(100) do |page|
@@ -204,12 +204,22 @@ Spectator.describe "Personalized page selection" do
     expect(queries & Invidious::Recommendations.exploration_queries(now + 1.day)).to be_empty
   end
 
+  it "reserves 65 discovery slots on a 72-video Explore page and rounds up on short pages" do
+    general = Invidious::Recommendations::Shelf::General
+    expect(Invidious::Recommendations.page_targets(72, "explore")[general]).to eq(65)
+    (1..100).each do |size|
+      targets = Invidious::Recommendations.page_targets(size, "explore")
+      expect(targets[general]).to eq((size * 9 + 9) // 10)
+      expect(targets.values.sum).to eq(size)
+    end
+  end
+
   it "leads Explore with independent picks and spreads them through the page" do
     cards = ranked_cards("history", 40, 100) + ranked_cards("catalog", 40, 20)
     mixed = Invidious::Recommendations.mix_pages(cards, 20, Hash(String, Bool).new(false), "explore", 40)
     expect(mixed.first.source).to eq("catalog")
-    mixed.each_slice(4) do |row|
-      expect(row.count { |card| card.source == "catalog" }).to eq(3)
+    mixed.each_slice(10) do |group|
+      expect(group.count { |card| card.source == "catalog" }).to eq(9)
     end
   end
 

@@ -11,10 +11,10 @@ number of strong interest matches can be up to 730 days old.
 | --- | ---: | ---: | ---: | ---: |
 | Familiar | 70% | 20% | 7% | 3% |
 | Balanced | 35% | 20% | 5% | 40% |
-| Explore | 10% | 10% | 5% | 75% |
+| Explore | 4% | 4% | 2% | 90% |
 
 On a 72-video page, Balanced targets 29 independent picks and Explore targets
-54. These videos come from rotating public topic searches, the local catalog,
+65. These videos come from rotating public topic searches, the local catalog,
 regional trends and local popularity. The targets describe where videos come
 from. Some can still cover familiar subjects, especially in small catalogs.
 

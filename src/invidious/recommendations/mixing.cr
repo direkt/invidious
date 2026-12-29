@@ -10,15 +10,19 @@ module Invidious::Recommendations
   def page_targets(size : Int32, mode : String)
     related, semantic, general = case mode
                                  when "familiar" then {70, 20, 3}
-                                 when "explore"  then {10, 10, 75}
+                                 when "explore"  then {4, 4, 90}
                                  else                 {35, 20, 40}
                                  end
-    history = (size * related / 100).round.to_i
-    similar = (size * semantic / 100).round.to_i.clamp(0, size - history)
+    # Reserve discovery first in Explore so separately rounding the smaller
+    # sources cannot crowd it out on short pages.
+    discovery = (size * general / 100).ceil.to_i
+    personal_limit = mode == "explore" ? size - discovery : size
+    history = (size * related / 100).round.to_i.clamp(0, personal_limit)
+    similar = (size * semantic / 100).round.to_i.clamp(0, personal_limit - history)
     remaining = size - history - similar
-    popular = (size * general / 100).ceil.to_i.clamp(0, remaining)
+    discovery = discovery.clamp(0, remaining)
     {Shelf::Related => history, Shelf::Semantic => similar,
-     Shelf::Search => remaining - popular, Shelf::General => popular}
+     Shelf::Search => remaining - discovery, Shelf::General => discovery}
   end
 
   private def shelf(candidate : Candidate) : Shelf
