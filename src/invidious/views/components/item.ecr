@@ -201,7 +201,13 @@
                 <% related_watch_score = recommendation_score.cooccurrence + recommendation_score.seed_recency %>
                 <div class="video-card-row recommendation-context flexible">
                     <div class="flex-left">
-                        <p class="video-data recommendation-reason" dir="auto"><%= HTML.escape(item.reason_text) %></p>
+                        <p class="video-data recommendation-reason" dir="auto">
+                            <% if item.source == "topic" && (topic = item.seed_title.presence) %>
+                                <a href="/search?q=<%= URI.encode_www_form(topic) %>"><i class="icon ion-ios-compass" aria-hidden="true"></i> <%= HTML.escape(item.reason_text) %></a>
+                            <% else %>
+                                <%= HTML.escape(item.reason_text) %>
+                            <% end %>
+                        </p>
                     </div>
                     <div class="flex-right">
                         <details class="recommendation-actions">

@@ -3,24 +3,20 @@ require "./recommendations/*"
 module Invidious::Recommendations
   extend self
 
-  CACHE_TTL                     = 15.minutes
-  MAX_VIDEO_AGE                 = 90.days
-  EVERGREEN_AGE                 = 730.days
-  SNAPSHOT_TTL                  = 7.days
-  SNAPSHOT_REFRESH_BATCH        =    4
-  MAX_CACHE_ITEMS               =  400
-  MAX_CANDIDATES                = 1200
-  MAX_HISTORY_SEEDS             =   48
-  RELATED_PER_SEED              =   15
-  DISCOVERY_QUERY_LIMIT         =    8
-  DISCOVERY_POPULAR_QUERY_LIMIT =    4
-  FEEDBACK_BOOST                =   35
-  FEEDBACK_DEMOTION             =  -28
-  DISCOVERY_TRENDING_TYPES      = %w[gaming sports podcasts livestreams]
-  YOUTUBE_POPULAR_QUERIES       = %w[
-    music gaming sports comedy technology science film travel food education documentary news
-  ]
-  DISCOVERY_STOP_WORDS = %w[
+  CACHE_TTL                = 15.minutes
+  MAX_VIDEO_AGE            = 90.days
+  EVERGREEN_AGE            = 730.days
+  SNAPSHOT_TTL             = 7.days
+  SNAPSHOT_REFRESH_BATCH   =    4
+  MAX_CACHE_ITEMS          =  400
+  MAX_CANDIDATES           = 1200
+  MAX_HISTORY_SEEDS        =   48
+  RELATED_PER_SEED         =   15
+  DISCOVERY_QUERY_LIMIT    =    8
+  FEEDBACK_BOOST           =   35
+  FEEDBACK_DEMOTION        =  -28
+  DISCOVERY_TRENDING_TYPES = %w[gaming sports podcasts livestreams]
+  DISCOVERY_STOP_WORDS     = %w[
     the and for with from that this your into onto over under about after before while where when what why how
     who are was were been being have has had not but you they them their his her our out off too very just more
     less than then new latest official full video videos stream livestream live shorts short clip clips watch
@@ -67,6 +63,7 @@ module Invidious::Recommendations
     property seed_title : String?
     property score_breakdown : Invidious::Recommendations::ScoreBreakdown
     property evergreen : Bool = false
+    property discovery_terms : Array(String)?
     property primary_seed_weight : Int32 = 0
 
     def initialize(
@@ -339,15 +336,18 @@ module Invidious::Recommendations
     hidden_videos.each_key { |id| watched_lookup[id] = true }
     candidates = collect_history_candidates(user, seeds, watched_lookup, subscribed_lookup)
     apply_feedback!(candidates, hidden_videos, boosted_channels, demoted_channels)
-    cap_candidate_pool!(candidates, history_pool_limit(640))
+    # Reserve room for up to 288 neighbors, 192 title matches and 400
+    # independent picks even when every watch has a full related list.
+    cap_candidate_pool!(candidates, history_pool_limit(feed_mode == "familiar" ? 640 : 880))
     embeddings = Invidious::Database::VideoEmbeddings
     personalize = CONFIG.semantic_recommendations_enabled && user.preferences.use_watch_history_for_recommendations
     profiles = personalize ? embeddings.taste_profiles(user.email) : [] of Taste::Profile
     unless profiles.empty?
       append_semantic!(candidates, user, profiles, watched_lookup, subscribed_lookup)
     end
-    append_catalog!(candidates, user, seeds, watched_lookup, subscribed_lookup, boosted_channels)
     append_regional!(candidates, user, watched_lookup, subscribed_lookup)
+    rotation = jitter_nonce || (Time.utc.to_unix // 86400).to_s
+    append_catalog!(candidates, user, seeds, watched_lookup, subscribed_lookup, boosted_channels, rotation)
     if CONFIG.popular_enabled
       popular_videos.each do |video|
         break if candidates.size >= MAX_CANDIDATES
@@ -363,7 +363,7 @@ module Invidious::Recommendations
         Invidious::ContentFilters.blocked?(item, blocked_rules)
     end
     apply_feedback!(candidates, hidden_videos, boosted_channels, demoted_channels)
-    score_candidates!(candidates, user, profiles, subscribed_lookup.keys, feedback, feed_mode)
+    score_candidates!(candidates, user, seeds, profiles, subscribed_lookup.keys, feedback, feed_mode)
     apply_jitter!(candidates, user.email, jitter_nonce)
     ranked = candidates.values.sort_by! do |candidate|
       {candidate.score, candidate.item.published_unix || 0_i64, candidate.item.id}
@@ -376,7 +376,7 @@ module Invidious::Recommendations
       item.reason_text = recommendation_reason(candidate, user.preferences.locale)
       item.source = candidate.source
       item.seed_video_id = candidate.seed_video_id
-      item.seed_title = candidate.seed_title if {"history", "explore_search"}.includes?(candidate.source)
+      item.seed_title = candidate.seed_title if {"history", "explore_search", "topic"}.includes?(candidate.source)
       item.score_breakdown = candidate.score_breakdown
       item
     end
@@ -461,7 +461,7 @@ module Invidious::Recommendations
     end
   end
 
-  private def score_candidates!(candidates, user, profiles, excluded_channels, feedback, feed_mode)
+  private def score_candidates!(candidates, user, seeds, profiles, excluded_channels, feedback, feed_mode)
     return if candidates.empty?
     ids = candidates.keys
     embeddings = Invidious::Database::VideoEmbeddings
@@ -476,12 +476,30 @@ module Invidious::Recommendations
                   Hash(String, Int32).new
                 end
     creators = Invidious::Database::RecommendationCandidates.creator_signals(similarities.keys)
+    familiar_terms = Set(String).new
+    seeds.each do |seed|
+      familiar_terms.concat(topic_terms(seed.video_title))
+      seed.keywords.each { |keyword| familiar_terms.concat(topic_terms(keyword)) }
+    end
     candidates.each do |id, candidate|
       score = candidate.score_breakdown
       score.freshness = freshness_score(candidate.item)
       score.popularity = popularity_score(candidate.item)
       score.interest_penalty = -(ignored.fetch(id, 0) + negatives.fetch(id, 0))
-      if similarity = similarities[id]?
+      similarity = similarities[id]?
+      if feed_mode != "familiar"
+        # A small catalog can fit entirely in the nearest-neighbor query.
+        # Keep distant recent videos available for independent discovery.
+        if candidate.source == "semantic" && !candidate.evergreen && similarity && calibration.bonus(similarity) == 0
+          candidate.source = "catalog"
+          candidate.seed_title = nil
+        end
+        if shelf(candidate).general?
+          candidates[id] = score_discovery(candidate, familiar_terms, similarity, calibration)
+          next
+        end
+      end
+      if similarity
         score.semantic_affinity = calibration.bonus(similarity)
         if score.semantic_affinity >= 16
           small, rising = creators.fetch(id, {false, false})
@@ -565,8 +583,8 @@ module Invidious::Recommendations
       return I18n.translate(locale, "recommendation_reason_from_semantic")
     when "trending"
       return I18n.translate(locale, "recommendation_reason_from_trending")
-    when "youtube_popular"
-      return I18n.translate(locale, "recommendation_reason_from_youtube_popular")
+    when "topic"
+      return I18n.translate(locale, "recommendation_reason_topic", {"topic" => candidate.seed_title.to_s})
     when "popular"
       return I18n.translate(locale, "recommendation_reason_from_popular")
     else
@@ -604,7 +622,7 @@ module Invidious::Recommendations
     feed_mode : String,
   ) : String
     parts = [] of String
-    parts << "alg:personalized_v11"
+    parts << "alg:personalized_v12"
     parts << CONFIG.semantic_recommendations_enabled.to_s
     parts << feed_mode
     parts << (Time.utc.to_unix // 86400).to_s
@@ -686,20 +704,6 @@ module Invidious::Recommendations
     end
 
     merged
-  end
-
-  private def youtube_popular_queries(email : String) : Array(String)
-    bucket = Time.utc.to_unix // 86400
-    digest = sha256("#{email}\u0000youtube_popular\u0000#{bucket}")
-    offset = (digest[0, 4].to_i64(base: 16) % YOUTUBE_POPULAR_QUERIES.size).to_i
-
-    queries = [] of String
-    YOUTUBE_POPULAR_QUERIES.size.times do |index|
-      queries << YOUTUBE_POPULAR_QUERIES[(offset + index) % YOUTUBE_POPULAR_QUERIES.size]
-      break if queries.size >= DISCOVERY_POPULAR_QUERY_LIMIT
-    end
-
-    queries
   end
 
   private def extract_search_videos(items : Array(SearchItem)) : Array(SearchVideo)

@@ -10,8 +10,8 @@ module Invidious::Recommendations
   def page_targets(size : Int32, mode : String)
     related, semantic, general = case mode
                                  when "familiar" then {70, 20, 3}
-                                 when "explore"  then {30, 35, 15}
-                                 else                 {55, 25, 10}
+                                 when "explore"  then {10, 10, 75}
+                                 else                 {35, 20, 40}
                                  end
     history = (size * related / 100).round.to_i
     similar = (size * semantic / 100).round.to_i.clamp(0, size - history)
@@ -35,7 +35,7 @@ module Invidious::Recommendations
       return id
     end
     case candidate.source
-    when "semantic", "explore_search", "youtube_popular", "trending"
+    when "semantic", "explore_search", "topic", "trending"
       "#{candidate.source}:#{candidate.seed_title}"
     else
       candidate.source
@@ -64,15 +64,21 @@ module Invidious::Recommendations
       size = {pools.values.sum(&.size), page_size, limit - result.size}.min
       break if size <= 0
       targets = page_targets(size, feed_mode)
-      # Preserve the overall discovery share when topic search or regional
-      # sources are scarce. Extra generic picks are a last resort.
-      {Shelf::General, Shelf::Search}.each do |kind|
-        missing = {targets[kind] - pools[kind].size, 0}.max
-        targets[kind] -= missing
-        targets[Shelf::Semantic] += missing
+      # Reassign missing slots before interleaving. Otherwise the mixer
+      # front-loads the available sources and clusters all backfills at the end.
+      targets.each do |kind, target|
+        targets[kind] = {target, pools[kind].size}.min
+      end
+      missing = size - targets.values.sum
+      {Shelf::Semantic, Shelf::Related, Shelf::Search, Shelf::General}.each do |kind|
+        break if missing == 0
+        extra = {missing, pools[kind].size - targets[kind]}.min
+        targets[kind] += extra
+        missing -= extra
       end
       used = Hash(Shelf, Int32).new(0)
       topics = Hash(String, Int32).new(0)
+      terms = Hash(String, Int32).new(0)
       channels = Set(String).new
       older = 0
       page_start = result.size
@@ -94,7 +100,14 @@ module Invidious::Recommendations
             break if candidate.score <= best_score
             next if channels.includes?(candidate.item.ucid)
             next if candidate.evergreen && older >= {size // 20, 1}.max
-            penalty = {topics[topic_key(candidate)] * 4, 20}.min
+            penalty = if words = candidate.discovery_terms
+                        # The local catalog has no single topic label. Count
+                        # shared title terms across creators and public queries.
+                        repeats = words.max_of? { |word| terms[word] } || 0
+                        {repeats * 12, 36}.min
+                      else
+                        {topics[topic_key(candidate)] * 4, 20}.min
+                      end
             value = candidate.score - penalty
             if value > best_score
               best_score = value
@@ -106,7 +119,11 @@ module Invidious::Recommendations
           candidate = pool.delete_at(best_index)
           candidate.score_breakdown.diversity_penalty = -best_penalty
           result << candidate
-          topics[topic_key(candidate)] += 1
+          if words = candidate.discovery_terms
+            words.each { |word| terms[word] += 1 }
+          else
+            topics[topic_key(candidate)] += 1
+          end
           channels << candidate.item.ucid unless candidate.item.ucid.empty?
           older += 1 if candidate.evergreen
           used[kind] += 1

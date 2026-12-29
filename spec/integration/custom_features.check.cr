@@ -743,6 +743,14 @@ Spectator.describe "Semantic creator diversity" do
 end
 
 module Invidious::Recommendations
+  def self.review_discovery_mix(user, cards, mode)
+    seeds = Invidious::Database::RecommendationSeeds.select_recent(user.email)
+    profiles = Invidious::Database::VideoEmbeddings.taste_profiles(user.email)
+    candidates = cards.to_h { |card| {card.item.id, card} }
+    score_candidates!(candidates, user, seeds, profiles, [] of String, [] of Invidious::Database::RecommendationFeedbackRecord, mode)
+    mix_pages(candidates.values.sort_by! { |c| -c.score }, 10, Hash(String, Bool).new(false), mode)
+  end
+
   def self.review_discovery_queries(user)
     seeds = Invidious::Database::RecommendationSeeds.select_recent(user.email)
     merge_unique_queries(discovery_queries(seeds), subscription_discovery_queries(user, 4))
@@ -866,6 +874,54 @@ Spectator.describe "Personalized recommendation data" do
   before_each do
     reset_review_database
     Invidious::Database::Migrator.new(PG_DB).migrate
+  end
+
+  it "prefers unfamiliar topics over a semantic match or unembedded repeats from other creators" do
+    user = review_user
+    seed = recommendation_test_item(100)
+    Invidious::Database::RecommendationSeeds.upsert(user.email, seed.id, "Telescope assembly", nil, nil, ["astronomy"])
+    recommendation_test_embedding(100)
+    recommendation_test_embedding(0)
+    recommendation_test_embedding(4, 1)
+    titles = ["Observing the stars", "TELESCOPE lenses", "Astronomy tips", "Bread baking", "Ocean currents", "Baking basics"]
+    {"balanced", "explore"}.each do |mode|
+      cards = titles.map_with_index do |title, i|
+        item = recommendation_test_item(i)
+        item.title = title
+        item.views = 1000000_i64 if i < 3
+        item.views = 10000_i64 if i == 3
+        Invidious::Recommendations::Candidate.new(item, i == 4 ? "semantic" : "catalog")
+      end
+      mixed = Invidious::Recommendations.review_discovery_mix(user, cards, mode)
+      expect(mixed.first(2).map(&.item.title).sort!).to eq(["Bread baking", "Ocean currents"])
+      expect(mixed.size).to eq(6)
+      expect(mixed.find! { |card| card.item.title == "Baking basics" }.score_breakdown.diversity_penalty).to be < 0
+    end
+  end
+
+  it "uses public topics to diversify opaque titles even without embeddings" do
+    user = review_user
+    Invidious::Database::RecommendationSeeds.upsert(user.email, "seed", "A day of sailing", nil, nil)
+    cards = ["sailing", "ceramics", "ceramics", "marine biology"].map_with_index do |topic, i|
+      Invidious::Recommendations::Candidate.new(recommendation_test_item(i), "topic", nil, topic)
+    end
+    mixed = Invidious::Recommendations.review_discovery_mix(user, cards, "explore")
+    expect(mixed.first(2).map(&.seed_title.to_s).sort!).to eq(["ceramics", "marine biology"])
+    expect(mixed.last.seed_title).to eq("sailing")
+  end
+
+  it "rotates catalog creators while honoring video and channel exclusions" do
+    catalog = Invidious::Database::RecommendationCandidates
+    items = (0...40).map { |i| recommendation_test_item(i) }
+    catalog.upsert(items)
+    sample = ->(rotation : String) {
+      catalog.discover([items[0].id], [items[1].ucid], [] of String, 60, rotation, 12).map(&.id)
+    }
+    expect(sample.call("today").size).to eq(12)
+    expect(sample.call("today")).to eq(sample.call("today"))
+    expect(sample.call("today").sort).not_to eq(sample.call("refresh").sort)
+    all = catalog.discover([items[0].id], [items[1].ucid], [] of String, 60)
+    expect(all.map(&.id).sort!).to eq(items.skip(2).map(&.id))
   end
 
   it "preserves seed priority and drops duplicate topics when merging subscription searches" do

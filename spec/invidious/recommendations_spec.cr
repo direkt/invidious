@@ -71,7 +71,7 @@ Spectator.describe Invidious::Recommendations do
 end
 
 Spectator.describe "Recommendation page mixing and taste profiles" do
-  it "preserves 70% exploration by using semantic matches when search and regional sources run out" do
+  it "falls back to interest matches when no independent picks or searches are available" do
     history = (0...60).map do |i|
       Invidious::Recommendations::Candidate.new(Invidious::Recommendations::Video.new("history-#{i}", "History", "Author", "history-channel-#{i}"), "history")
     end
@@ -79,8 +79,8 @@ Spectator.describe "Recommendation page mixing and taste profiles" do
       Invidious::Recommendations::Candidate.new(Invidious::Recommendations::Video.new("discovery-#{i}", "Discovery", "Author", "discovery-channel-#{i}"), "semantic")
     end
     mixed = Invidious::Recommendations.mix_pages(history + discovery, 20, Hash(String, Bool).new(false), "explore")
-    mixed.first(100).each_slice(20) do |page|
-      expect(page.count { |candidate| candidate.source == "semantic" }).to eq(14)
+    mixed.first(80).each_slice(20) do |page|
+      expect(page.count { |candidate| candidate.source == "semantic" }).to eq(18)
     end
     expect(mixed.map(&.item.id).uniq!.size).to eq(140)
   end
@@ -175,8 +175,8 @@ Spectator.describe "Personalized page selection" do
   it "applies the requested four-way split on every full page even if regional cards score higher" do
     {
       "familiar" => [70, 20, 7, 3],
-      "balanced" => [55, 25, 10, 10],
-      "explore"  => [30, 35, 20, 15],
+      "balanced" => [35, 20, 5, 40],
+      "explore"  => [10, 10, 5, 75],
     }.each do |mode, expected|
       sources = ["history", "semantic", "explore_search", "trending"]
       cards = sources.reverse.flat_map { |source| ranked_cards(source, 150, source == "trending" ? 90 : 45) }
@@ -188,11 +188,29 @@ Spectator.describe "Personalized page selection" do
     end
   end
 
-  it "keeps strong matches ahead of low-scoring trends in a 72-item balanced feed" do
+  it "reserves space for independent picks even when history scores much higher" do
     sources = ["history", "semantic", "explore_search", "trending"]
     cards = sources.flat_map { |source| ranked_cards(source, 65, source == "trending" ? 50 : 90) }
     mixed = Invidious::Recommendations.mix_pages(cards, 72, Hash(String, Bool).new(false), "balanced", 72)
-    expect(sources.map { |source| mixed.count { |c| c.source == source } }).to eq([40, 18, 6, 8])
+    expect(sources.map { |source| mixed.count { |c| c.source == source } }).to eq([25, 14, 4, 29])
+  end
+
+  it "rotates public topics across the day and at the same time tomorrow" do
+    now = Time.utc(2026, 7, 12, 12)
+    queries = Invidious::Recommendations.exploration_queries(now)
+    expect(queries.uniq.size).to eq(8)
+    expect(Invidious::Recommendations.exploration_queries(now + 15.minutes)).to eq(queries)
+    expect(queries & Invidious::Recommendations.exploration_queries(now + 6.hours)).to be_empty
+    expect(queries & Invidious::Recommendations.exploration_queries(now + 1.day)).to be_empty
+  end
+
+  it "leads Explore with independent picks and spreads them through the page" do
+    cards = ranked_cards("history", 40, 100) + ranked_cards("catalog", 40, 20)
+    mixed = Invidious::Recommendations.mix_pages(cards, 20, Hash(String, Bool).new(false), "explore", 40)
+    expect(mixed.first.source).to eq("catalog")
+    mixed.each_slice(4) do |row|
+      expect(row.count { |card| card.source == "catalog" }).to eq(3)
+    end
   end
 
   it "relaxes a repeated topic on the next page and admits boosted creators only once per page" do

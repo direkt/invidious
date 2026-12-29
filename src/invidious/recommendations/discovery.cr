@@ -52,19 +52,63 @@ module Invidious::Recommendations
     end
   end
 
+  # One public search from each area. Rotate for the entire region so
+  # viewers share the background requests and no watch terms go upstream.
+  TOPIC_SEARCHES = [
+    ["wildlife photography", "marine biology", "birdwatching", "geology", "botany"],
+    ["woodworking", "ceramics", "bookbinding", "watch restoration", "metalworking"],
+    ["archaeology", "urban planning", "architecture", "ancient history", "railway history"],
+    ["astronomy", "engineering experiments", "mathematics", "physics experiments", "robotics"],
+    ["street food", "bread baking", "fermentation", "regional cooking", "food history"],
+    ["jazz performance", "film analysis", "music theory", "animation techniques", "instrument making"],
+    ["rock climbing", "bikepacking", "sailing", "hiking trails", "kayaking"],
+    ["linguistics", "art history", "cartography", "traditional crafts", "fashion history"],
+  ]
+
+  def exploration_queries(now = Time.utc)
+    period = now.to_unix // 6.hours.total_seconds.to_i
+    TOPIC_SEARCHES.map { |area| area[period % area.size] }
+  end
+
+  private def topic_terms(text)
+    text.downcase.split(/[^\p{L}\p{N}#+]+/).select do |term|
+      term.size >= 3 && !DISCOVERY_STOP_WORDS.includes?(term) && term.matches?(/\p{L}/)
+    end.uniq!
+  end
+
+  # Do not reward similarity to the viewer on the independent shelf.
+  # A title or public topic can still reveal overlap before embedding.
+  private def score_discovery(candidate, familiar_terms, similarity, calibration)
+    terms = topic_terms(candidate.item.title)
+    if topic = candidate.seed_title
+      terms.concat(topic_terms(topic)).uniq!
+    end
+    candidate.discovery_terms = terms
+    score = candidate.score_breakdown
+    # Give a monthly topic result a chance against today's trending videos.
+    # The first repeated topic on the page cancels this advantage.
+    score.fallback_boost += 12 if candidate.source == "topic"
+    score.interest_penalty -= 24 if terms.any? { |term| familiar_terms.includes?(term) }
+    if similarity
+      # An unusually homogeneous catalog can put near duplicates at the median.
+      score.semantic_affinity = -{calibration.bonus(similarity), similarity >= Taste::CLUSTER_SIMILARITY ? 40 : 0}.max
+    end
+    candidate
+  end
+
   private def append_regional!(candidates, user, excluded, blocked)
     region = user.preferences.region || "US"
     locale = user.preferences.locale
     filters = Invidious::Search::Filters.new(type: Invidious::Search::Filters::Type::Video,
-      date: Invidious::Search::Filters::Date::Week, sort: Invidious::Search::Filters::Sort::Views)
+      date: Invidious::Search::Filters::Date::Month)
     params = filters.to_yt_params(page: 1)
-    youtube_popular_queries(user.email).each do |query|
-      videos = Discovery.cached("popular:#{region}:#{query}") do
+    exploration_queries.each do |query|
+      videos = Discovery.cached("topic:#{region}:#{query}") do
         data = YoutubeAPI.search(query, params, client_config: YoutubeAPI::ClientConfig.new(region: region))
         items, _ = extract_items(data)
-        extract_search_videos(items).map { |v| recommendation_from_search_video(v, "youtube_popular") }
+        extract_search_videos(items).map { |v| recommendation_from_search_video(v, "topic") }
       end
-      add_general!(candidates, videos, "youtube_popular", query, excluded, blocked, user.preferences.shorts_threshold)
+      add_general!(candidates, videos, "topic", query, excluded, blocked, user.preferences.shorts_threshold)
     end
     DISCOVERY_TRENDING_TYPES.each do |category|
       videos = Discovery.cached("trending:#{region}:#{locale}:#{category}") do
@@ -89,7 +133,7 @@ module Invidious::Recommendations
     end
   end
 
-  private def append_catalog!(candidates, user, seeds, excluded, blocked, boosted)
+  private def append_catalog!(candidates, user, seeds, excluded, blocked, boosted, rotation)
     catalog = Invidious::Database::RecommendationCandidates
     queries = discovery_queries(seeds)
     if queries.size < DISCOVERY_QUERY_LIMIT
@@ -108,7 +152,11 @@ module Invidious::Recommendations
       end
     end
 
-    catalog.discover(excluded_ids, blocked.keys, boosted.keys, threshold).each do |item|
+    # Sampling only the newest uploads favors prolific creators. Rotate a
+    # bounded sample across the full eligible window, one pick per creator.
+    represented = candidates.values.map(&.item.ucid).reject { |ucid| boosted[ucid] }
+    limit = {MAX_CANDIDATES - candidates.size, 512}.min
+    catalog.discover(excluded.keys + candidates.keys, blocked.keys + represented, boosted.keys, threshold, rotation, limit).each do |item|
       break if candidates.size >= MAX_CANDIDATES
       next if candidates.has_key?(item.id)
       source = boosted[item.ucid] ? "boosted" : "catalog"

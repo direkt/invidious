@@ -185,8 +185,8 @@ module Invidious::Database::RecommendationCandidates
 
   # Use a representative per creator for local fallback. A boosted creator
   # can supply a second candidate even when absent from related results.
-  def discover(excluded_ids, excluded_channels, boosted, threshold)
-    PG_DB.query_all(<<-SQL, excluded_ids, excluded_channels, boosted, threshold, as: String).map { |item| CatalogVideo.from_json(item) }
+  def discover(excluded_ids, excluded_channels, boosted, threshold, rotation = "", limit = 96)
+    PG_DB.query_all(<<-SQL, excluded_ids, excluded_channels, boosted, threshold, rotation, limit, as: String).map { |item| CatalogVideo.from_json(item) }
       WITH recent AS (
         SELECT item, ucid, published, video_id, ucid=ANY($3) AS boosted,
           row_number() OVER (PARTITION BY ucid ORDER BY published DESC, video_id) AS rn
@@ -196,7 +196,7 @@ module Invidious::Database::RecommendationCandidates
           AND (live_now OR length_seconds > $4) AND ($4 <= 0 OR NOT coalesce((item->>'is_short')::boolean,false))
       )
       SELECT item::text FROM recent WHERE rn=1 OR (boosted AND rn=2)
-      ORDER BY boosted DESC, published DESC, video_id LIMIT 96
+      ORDER BY boosted DESC, hashtext(ucid || $5), published DESC, video_id LIMIT $6
       SQL
   end
 

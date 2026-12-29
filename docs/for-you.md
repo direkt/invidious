@@ -7,20 +7,40 @@ number of strong interest matches can be up to 730 days old.
 
 ## Page mix
 
-| Mode | Related and boosted | Interest matches | Topic searches | General discovery |
+| Mode | Related and boosted | Interest matches | Personalized searches | Independent discovery |
 | --- | ---: | ---: | ---: | ---: |
 | Familiar | 70% | 20% | 7% | 3% |
-| Balanced | 55% | 25% | 10% | 10% |
-| Explore | 30% | 35% | 20% | 15% |
+| Balanced | 35% | 20% | 5% | 40% |
+| Explore | 10% | 10% | 5% | 75% |
 
-On a 72-video Balanced page these targets round to 40, 18, 6 and 8.
+On a 72-video page, Balanced targets 29 independent picks and Explore targets
+54. These videos come from rotating public topic searches, the local catalog,
+regional trends and local popularity. The targets describe where videos come
+from. Some can still cover familiar subjects, especially in small catalogs.
+
 The mixer spreads sources across the page. Unavailable sources give their
-places to other personalized results first. General discovery can fill the
+places to other personalized results first. Independent discovery can fill the
 remaining space when the personalized pool runs out. A creator appears once
 per generation, or twice on separate pages when explicitly boosted. Repeated
-topics lose four points per occurrence up to 20 points, resetting on every page.
+personalized topics lose four points per occurrence up to 20 points per page.
 Older videos need at least 36 interest points and are limited to one per 20
 cards, with one allowed on smaller pages.
+
+## Finding new topics
+
+Every six hours, the instance rotates eight public searches across nature,
+crafts, history, science, food, arts, outdoor activities and culture. For
+example, a viewer might see marine biology, ceramics and jazz. The **Explore**
+link on a topic card opens more results for that subject. These searches are
+shared within a region and never contain personal watch terms.
+
+The local catalog supplies a rotating sample of creators across the 90-day
+window. In Balanced and Explore, similarity to recent interests lowers a
+discovery video's rank. Overlap with recent watch titles or keywords costs
+24 points even without embeddings. Public topic results get 12 extra points.
+Repeating a title or topic term costs 12 points per prior occurrence on the
+page, up to 36. These adjustments leave room for fresh subjects while
+preserving channel feedback and allowing backfill when supplies are limited.
 
 ## What affects ranking
 
@@ -28,8 +48,8 @@ cards, with one allowed on smaller pages.
   related-video score uses playback, completion and a 14-day half-life.
 - Semantic retrieval uses up to 200 embedded watches. The past two days,
   days 3 through 30 and earlier watches receive weights of 35, 35 and 20.
-  Each window distributes its weight across its watches. The mixer controls
-  the remaining exploration share, 10% by default.
+  Each window distributes its weight across its watches. The page mix
+  controls how many slots go to these matches.
 - Up to six interest groups get separate retrieval capacity. The service
   compares a candidate's best match against a sample of up to 256 recent
   catalog videos. A median match earns zero points. A 95th-percentile match
@@ -41,7 +61,7 @@ cards, with one allowed on smaller pages.
   at least three recent uploads are a proxy for creator size. Growth requires
   two observations at least an hour apart.
 - Personalized title searches run locally against the indexed catalog.
-  Background workers refresh regional popularity and trending results every
+  Background workers refresh public searches and trending results every
   30 minutes on demand. The first request can use local candidates while the
   regional cache warms up.
 
