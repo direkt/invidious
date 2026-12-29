@@ -701,6 +701,66 @@ end
 Spectator.describe "Saved recommendation eligibility" do
   before_each { reset_review_database }
 
+  it "filters non-English videos and gaming independently on saved pages, including videos without genre tags" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user
+    items = [
+      {"LAAL SENUR | लाल सेनूर | SANJANA PANDEY | NEW BHOJPURI MOVIE 2026", "B4U Bhojpuri", 8313},
+      {"Cómo cocinar las mejores patatas", "Creator", 7200},
+      {"How I built a house in MINECRAFT", "Creator", 900},
+      {"Just getting started", "ExampleGaming", 900},
+      {"A day in the sun", "Creator", 7200},
+      {"Final round", "Creator", 7200},
+      {"A surprise", "Creator", 900},
+      {"Film analysis and review", "Movie Club", 4000},
+      {"Full movie trailer", "Movie Club", 180},
+      {"Game 7 highlights", "Sports", 600},
+      {"Mountain hike", "Trails", 9000},
+      {"The long road home | Full movie", "Creator", 8313},
+      {"Cooking with friends", "Creator", 900},
+      {"A new Bhojpuri movie", "Creator", 8313},
+      {"How to make bread | 手作りパン", "Creator", 720},
+      {"La mejor receta para hacer pan", "Creator", 700},
+    ].map_with_index do |(title, author, seconds), i|
+      item = recommendation_test_item(i)
+      item.title = title
+      item.author = author
+      item.length_seconds_value = seconds
+      item.source = %w[catalog history semantic boosted trending popular explore_search][i % 7]
+      item.metadata_source = "youtube_gaming" if i == 4
+      item
+    end
+    Invidious::Database::RecommendationCandidates.upsert(items)
+    PG_DB.exec(%(UPDATE recommendation_candidates SET item = item || '{"genre":"Gaming"}' WHERE video_id=$1), items[5].id)
+    PG_DB.exec(%(UPDATE recommendation_candidates SET item = item || '{"keywords":"walkthrough, Roblox"}' WHERE video_id=$1), items[6].id)
+    # An older saved card can lack the catalog's newer gaming label.
+    items[4] = recommendation_test_item(4)
+    # Auto captions indicate the language even when a title is translated.
+    (2..12).each do |i|
+      tracks = [{kind: "asr", languageCode: i == 12 ? "es" : "en-US"}]
+      info = {captions: {playerCaptionsTracklistRenderer: {captionTracks: tracks}}}
+      PG_DB.exec("INSERT INTO videos VALUES ($1, $2, now())", items[i].id, info.to_json)
+    end
+    # No captions or category, just an English title.
+    english = recommendation_test_item(16)
+    english.title = "What is in the box"
+    items << english
+    {false, true}.each do |gaming|
+      {false, true}.each do |english_only|
+        user.preferences.for_you_hide_gaming = gaming
+        user.preferences.for_you_english_only = english_only
+        page = items.dup
+        Invidious::Recommendations.filter_eligible!(page, user, [] of Invidious::Database::RecommendationFeedbackRecord)
+        expected = items.first(english_only ? 0 : 2)
+        expected.concat(items[2..6]) unless gaming
+        expected.concat(items[7..11])
+        expected.concat(items[12...-1]) unless english_only
+        expected << english
+        expect(page.map(&.id)).to eq(expected.map(&.id))
+      end
+    end
+  end
+
   it "hard-blocks channels and enforces history opt-out on saved pages" do
     Invidious::Database::Migrator.new(PG_DB).migrate
     items = (0...6).map { |i| recommendation_test_item(i) }

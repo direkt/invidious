@@ -37,6 +37,8 @@ struct Preferences
   property blocked_phrases : Array(String) = CONFIG.default_user_preferences.blocked_phrases
   property watch_history : Bool = CONFIG.default_user_preferences.watch_history
   property use_watch_history_for_recommendations : Bool = CONFIG.default_user_preferences.use_watch_history_for_recommendations
+  property for_you_english_only : Bool = CONFIG.default_user_preferences.for_you_english_only
+  property for_you_hide_gaming : Bool = CONFIG.default_user_preferences.for_you_hide_gaming
   property vr_mode : Bool = CONFIG.default_user_preferences.vr_mode
   property show_nick : Bool = CONFIG.default_user_preferences.show_nick
 

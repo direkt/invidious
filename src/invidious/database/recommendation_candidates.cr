@@ -99,6 +99,33 @@ module Invidious::Database::RecommendationCandidates
       .map { |item| Invidious::Recommendations::Video.from_json(item) }
   end
 
+  record ContentLabels, genre : String = "", keywords : String = "", language : String? = nil
+
+  # Prefer the language of automatic captions over translated titles or
+  # manually supplied subtitles. Only use metadata already cached locally.
+  def content_labels(ids : Array(String))
+    labels = Hash(String, ContentLabels).new
+    return labels if ids.empty?
+    PG_DB.query(<<-SQL, ids) do |rs|
+      SELECT ids.id, CASE WHEN c.item->>'metadata_source' = 'youtube_gaming' THEN 'Gaming'
+                          ELSE coalesce(nullif(v.info::jsonb->>'genre', ''), c.item->>'genre') END,
+             c.item->>'keywords',
+             jsonb_path_query_first(v.info::jsonb,
+               '$.captions.playerCaptionsTracklistRenderer.captionTracks[*] ? (@.kind == "asr").languageCode') #>> '{}'
+      FROM unnest($1::text[]) ids(id)
+      LEFT JOIN recommendation_candidates c ON c.video_id = ids.id
+      LEFT JOIN videos v ON v.id = ids.id
+      WHERE c.item ? 'genre' OR c.item ? 'keywords' OR v.id IS NOT NULL
+         OR c.item->>'metadata_source' = 'youtube_gaming'
+      SQL
+      rs.each do
+        id = rs.read(String)
+        labels[id] = ContentLabels.new(rs.read(String?) || "", rs.read(String?) || "", rs.read(String?))
+      end
+    end
+    labels
+  end
+
   def repair_metadata(limit = 4)
     ids = PG_DB.query_all(<<-SQL, limit, as: String)
       SELECT video_id FROM recommendation_candidates rc

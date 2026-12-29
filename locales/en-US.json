@@ -189,6 +189,8 @@
     "preferences_category_subscription": "Subscription preferences",
     "preferences_annotations_subscribed_label": "Show annotations by default for subscribed channels? ",
     "preferences_use_watch_history_for_recommendations_label": "Use local watch data for recommendations: ",
+    "preferences_for_you_english_only_label": "Only show English videos in For You",
+    "preferences_for_you_hide_gaming_label": "Hide gaming videos in For You",
     "Redirect homepage to feed: ": "Redirect homepage to feed: ",
     "preferences_max_results_label": "Number of videos shown in feed: ",
     "preferences_sort_label": "Sort videos by: ",

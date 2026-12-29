@@ -5,6 +5,25 @@ respect hidden and watched IDs, channel blocks, content rules and the Shorts
 threshold. Most videos must have been published in the past 90 days. A small
 number of strong interest matches can be up to 730 days old.
 
+## Language and gaming filters
+
+The Compose instance enables **Only show English videos in For You** and
+**Hide gaming videos in For You** by default. Each viewer can change these in
+Preferences. They apply to all three modes, including saved pages and the
+authenticated API. Search, subscriptions and direct video links are unaffected.
+
+The English filter uses the language of locally cached automatic captions
+when available. Otherwise it requires a majority of recognizable English
+words in the title and skips mixed scripts and explicit foreign-language
+labels. English movies are eligible. Docker installs the `words-en`
+dictionary. For a native install, provide `/usr/share/dict/american-english`
+or the check has only a small set of common words to work with.
+
+The gaming filter skips YouTube's Gaming feed and checks categories, keywords,
+titles and channel names. Both filters use local metadata, so translated or
+ambiguous titles can lead to mistakes. Filtering happens before mixing and
+again when serving saved pages.
+
 ## Page mix
 
 | Mode | Related and boosted | Interest matches | Personalized searches | Independent discovery |

@@ -37,7 +37,7 @@ module Invidious::Recommendations
     )
     feedback = Invidious::Database::RecommendationFeedback.select(user.email)
     cached = Invidious::Database::RecommendationCaches.select(user.email)
-    cached.try { |entry| reject_subscribed!(entry.items, user.subscriptions) }
+    cached.try { |entry| filter_eligible!(entry.items, user, feedback) }
     source_counts = recommendation_source_counts(cached.try(&.items) || [] of Invidious::Recommendations::Video)
 
     Diagnostics.new(
@@ -252,12 +252,13 @@ module Invidious::Recommendations
     hidden = feedback.select { |f| f.target_type == "video" && (f.action == "hide" || (f.action == "less" && Time.utc - f.updated < 14.days)) }.map(&.target_id).to_set
     blocked = feedback.select { |f| f.action == "block" && f.target_type == "channel" }.map(&.target_id).to_set
     rules = Invidious::ContentFilters.compile(user.preferences)
+    content = ContentFilter.new(user.preferences, items.map(&.id))
     items.reject! do |item|
       history_disabled = !user.preferences.use_watch_history_for_recommendations &&
                          ({"history", "semantic"}.includes?(item.source) || (item.source == "explore_search" && !item.seed_video_id.to_s.empty?))
       history_disabled || ignored.includes?(item.seed_video_id.to_s) || !valid_channel_id?(item.ucid) || subscribed.includes?(item.ucid) || blocked.includes?(item.ucid) ||
         watched.includes?(item.id) || hidden.includes?(item.id) || !eligible_age?(item, item.source) ||
-        short?(item, user.preferences.shorts_threshold) || Invidious::ContentFilters.blocked?(item, rules)
+        short?(item, user.preferences.shorts_threshold) || content.blocked?(item) || Invidious::ContentFilters.blocked?(item, rules)
     end
   end
 
@@ -356,11 +357,12 @@ module Invidious::Recommendations
         candidates[item.id] = Candidate.new(item, "popular")
       end
     end
+    content = ContentFilter.new(user.preferences, candidates.keys)
     candidates.reject! do |_, candidate|
       item = candidate.item
       !eligible_age?(item, candidate.source) || !valid_channel_id?(item.ucid) ||
         subscribed_lookup[item.ucid] || short?(item, user.preferences.shorts_threshold) ||
-        Invidious::ContentFilters.blocked?(item, blocked_rules)
+        content.blocked?(item) || Invidious::ContentFilters.blocked?(item, blocked_rules)
     end
     apply_feedback!(candidates, hidden_videos, boosted_channels, demoted_channels)
     score_candidates!(candidates, user, seeds, profiles, subscribed_lookup.keys, feedback, feed_mode)
@@ -631,6 +633,8 @@ module Invidious::Recommendations
     parts << user.preferences.region.to_s
     parts << user.preferences.shorts_threshold.to_s
     parts << user.preferences.use_watch_history_for_recommendations.to_s
+    parts << user.preferences.for_you_english_only.to_s
+    parts << user.preferences.for_you_hide_gaming.to_s
     parts << sha256(user.preferences.blocked_channels.map(&.downcase).sort!.join("\u0000"))
     parts << sha256(user.preferences.blocked_phrases.map(&.downcase).sort!.join("\u0000"))
     parts << sha256(user.subscriptions.sort.join("\u0000"))

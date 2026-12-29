@@ -111,9 +111,10 @@ module Invidious::Recommendations
       add_general!(candidates, videos, "topic", query, excluded, blocked, user.preferences.shorts_threshold)
     end
     DISCOVERY_TRENDING_TYPES.each do |category|
+      next if category == "gaming" && user.preferences.for_you_hide_gaming
       videos = Discovery.cached("trending:#{region}:#{locale}:#{category}") do
         items, _ = Invidious::Feeds::Trending.fetch(category, region, locale)
-        items.select(SearchVideo).map { |v| recommendation_from_search_video(v, "youtube_trending") }
+        items.select(SearchVideo).map { |v| recommendation_from_search_video(v, category == "gaming" ? "youtube_gaming" : "youtube_trending") }
       end
       add_general!(candidates, videos, "trending", category, excluded, blocked, user.preferences.shorts_threshold)
     end

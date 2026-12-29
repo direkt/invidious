@@ -156,6 +156,19 @@ Spectator.describe "Recommendation cache freshness" do
     expect(Invidious::Recommendations.cache_fingerprint(user, [hidden], "balanced")).not_to eq(base)
   end
 
+  it "rebuilds the feed when a For You filter changes" do
+    user = fingerprint_user
+    feedback = [] of Invidious::Database::RecommendationFeedbackRecord
+    fingerprints = [false, true].flat_map do |english_only|
+      [false, true].map do |gaming|
+        user.preferences.for_you_hide_gaming = gaming
+        user.preferences.for_you_english_only = english_only
+        Invidious::Recommendations.cache_fingerprint(user, feedback, "explore")
+      end
+    end
+    expect(fingerprints.uniq.size).to eq(4)
+  end
+
   it "backs off failed metadata repairs exponentially up to 30 days" do
     backoff = ->(n : Int32) { Invidious::Database::RecommendationCandidates.hydration_backoff(n) }
     expect([0, 1, 2, 3, 4, 5, 6, 7, 1000].map { |n| backoff.call(n).days }).to eq([1, 1, 2, 4, 8, 16, 30, 30, 30])

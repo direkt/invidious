@@ -499,6 +499,7 @@ Spectator.describe "Route regressions" do
     IV::Database::Users.insert(user)
     keys = %w[video_loop annotations annotations_subscribed sponsor_block sponsor_block_auto_skip
       preload autoplay continue continue_autoplay listen local watch_history use_watch_history_for_recommendations
+      for_you_english_only for_you_hide_gaming
       extend_desc vr_mode save_player_pos show_nick related_videos automatic_instance_redirect thin_mode
       latest_only unseen_only notifications_only search_privacy]
     # Alternate adjacent fields to catch mixing up two checkbox names.

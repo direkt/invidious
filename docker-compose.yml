@@ -22,6 +22,8 @@ services:
           host: invidious-db
           port: 5432
         default_user_preferences:
+          for_you_english_only: true
+          for_you_hide_gaming: true
           local: true
           quality: dash
           quality_dash: auto

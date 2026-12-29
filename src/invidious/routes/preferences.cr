@@ -35,6 +35,8 @@ module Invidious::Routes::PreferencesRoute
 
     watch_history = env.params.body["watch_history"]? == "on"
     use_watch_history_for_recommendations = env.params.body["use_watch_history_for_recommendations"]? == "on"
+    for_you_english_only = env.params.body["for_you_english_only"]? == "on"
+    for_you_hide_gaming = env.params.body["for_you_hide_gaming"]? == "on"
 
     speed = env.params.body["speed"]?.try &.as(String).to_f32?
     speed ||= CONFIG.default_user_preferences.speed
@@ -155,6 +157,8 @@ module Invidious::Routes::PreferencesRoute
       blocked_phrases:                       blocked_phrases,
       watch_history:                         watch_history,
       use_watch_history_for_recommendations: use_watch_history_for_recommendations,
+      for_you_english_only:                  for_you_english_only,
+      for_you_hide_gaming:                   for_you_hide_gaming,
       locale:                                locale,
       max_results:                           max_results,
       notifications_only:                    notifications_only,

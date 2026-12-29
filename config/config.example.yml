@@ -884,6 +884,12 @@ default_user_preferences:
   ##
   #use_watch_history_for_recommendations: true
 
+  ## Only show English videos in For You
+  #for_you_english_only: false
+
+  ## Hide gaming videos in For You
+  #for_you_hide_gaming: false
+
 
   # -----------------------------
   #  Video player behavior

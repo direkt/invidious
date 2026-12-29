@@ -282,6 +282,16 @@
                 </div>
 
                 <div class="pure-control-group">
+                    <label for="for_you_english_only"><%= I18n.translate(locale, "preferences_for_you_english_only_label") %></label>
+                    <input name="for_you_english_only" id="for_you_english_only" type="checkbox" <% if preferences.for_you_english_only %>checked<% end %>>
+                </div>
+
+                <div class="pure-control-group">
+                    <label for="for_you_hide_gaming"><%= I18n.translate(locale, "preferences_for_you_hide_gaming_label") %></label>
+                    <input name="for_you_hide_gaming" id="for_you_hide_gaming" type="checkbox" <% if preferences.for_you_hide_gaming %>checked<% end %>>
+                </div>
+
+                <div class="pure-control-group">
                     <label for="annotations_subscribed"><%= I18n.translate(locale, "preferences_annotations_subscribed_label") %></label>
                     <input name="annotations_subscribed" id="annotations_subscribed" type="checkbox" <% if preferences.annotations_subscribed %>checked<% end %>>
                 </div>

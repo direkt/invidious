@@ -36,6 +36,8 @@ struct ConfigPreferences
   property locale : String = "en-US"
   property watch_history : Bool = true
   property use_watch_history_for_recommendations : Bool = true
+  property for_you_english_only : Bool = false
+  property for_you_hide_gaming : Bool = false
   property max_results : Int32 = 40
   property notifications_only : Bool = false
   property player_style : String = "invidious"
