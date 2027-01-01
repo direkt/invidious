@@ -73,9 +73,13 @@
 <script src="/js/watched_indicator.js"></script>
 
 <%=
+  # Acknowledged items leave the notifications-only list, shifting the next
+  # unread items into the same offset.
+  consuming_inbox = CONFIG.enable_user_notifications && preferences.notifications_only
   IV::Frontend::Pagination.nav_numeric(locale,
     base_url: base_url,
     current_page: page,
-    show_next: (page_size == max_results)
+    next_page: consuming_inbox ? page : nil,
+    show_next: page_size == max_results && (!consuming_inbox || !user.notifications.empty?)
   )
 %>

@@ -6,6 +6,7 @@ require "../../src/invidious/recommendations"
 require "../parsers_helper"
 require "../../src/invidious/jsonify/api_v1/common"
 require "../../src/invidious/user/user"
+require "../../src/invidious/user/users"
 require "../../src/invidious/user/cookies"
 require "../../src/invidious/user/converters"
 require "../../src/invidious/database/*"
@@ -50,8 +51,17 @@ end
 
 # Exercise the real handlers and SQL, leaving unrelated page layouts out.
 module Invidious::Routes::Feeds
+  macro rendered(component)
+    ""
+  end
+
   macro templated(name)
-    watched
+    {% if name == "feeds/subscriptions" %}
+      env.set("feed_html", render "src/invidious/views/feeds/subscriptions.ecr")
+      notifications.map(&.id)
+    {% else %}
+      watched
+    {% end %}
   end
 end
 
@@ -389,6 +399,78 @@ private def account_post(path, user, token, fields = {} of String => String)
   env
 end
 
+# Hold a row lock until each independent request has read its snapshot
+# and is waiting to write. Include waiters queued behind another waiter.
+private def wait_for_writers(conn, count)
+  deadline = Time.monotonic + 5.seconds
+  loop do
+    waiting = conn.query_one(<<-SQL, as: Int64)
+      SELECT count(*) FROM pg_locks
+      WHERE NOT granted AND (transactionid = txid_current()::text::xid
+        OR database = (SELECT oid FROM pg_database WHERE datname = current_database()))
+      SQL
+    return if waiting >= count
+    raise "Expected #{count} waiting writers, saw #{waiting}" if Time.monotonic >= deadline
+    sleep 5.milliseconds
+  end
+end
+
+private def race_playlist_edits(user, plid, index : Int64? = nil)
+  results = Channel(Int32 | Exception).new(2)
+  PG_DB.transaction do |tx|
+    conn = tx.connection
+    conn.query_one("SELECT id FROM playlists WHERE id = $1 FOR UPDATE", plid, as: String)
+    spawn do
+      begin
+        action = index ? "remove_video&set_video_id=#{index}" : "add_video&video_id=web12345678"
+        web = route_env("/playlist_ajax?playlist_id=#{plid}&action=#{action}&redirect=false", user, "POST")
+        web.params.body["csrf_token"] = IV::Helpers::Tokens.generate_response("test-session", {":playlist_ajax"}, HMAC_KEY)
+        IV::Routes::Playlists.playlist_ajax(web)
+        results.send(web.response.status_code)
+      rescue ex
+        results.send(ex)
+      end
+    end
+    spawn do
+      begin
+        path = "/api/v1/auth/playlists/#{plid}/videos"
+        api = index ? route_env("#{path}/#{index.to_s(16)}", user, "DELETE") : route_env(path, user, "POST", %({"videoId":"api12345678"}))
+        api.params.url["plid"] = plid
+        if index
+          api.params.url["index"] = index.to_s(16)
+          IV::Routes::API::V1::Authenticated.delete_video_in_playlist(api)
+        else
+          IV::Routes::API::V1::Authenticated.insert_video_into_playlist(api)
+        end
+        results.send(api.response.status_code)
+      rescue ex
+        results.send(ex)
+      end
+    end
+    wait_for_writers(conn, 2)
+  end
+  Array.new(2) do
+    result = results.receive
+    raise result if result.is_a?(Exception)
+    result
+  end.sort
+end
+
+private def inbox_user(name, only = false)
+  user = route_user("#{name}@example.test")
+  user.preferences = Preferences.from_json(%({"notifications_only":#{only}}))
+  user.subscriptions = ["#{name}-a", "#{name}-b"]
+  user.notifications = ["#{name}-first", "#{name}-second"]
+  user.feed_needs_update = true
+  IV::Database::Users.insert(user)
+  PG_DB.exec(<<-SQL, user.notifications[0], user.subscriptions[0], user.notifications[1], user.subscriptions[1])
+    INSERT INTO channel_videos VALUES
+      ($1,'Newer',now(),now(),$2,'Author',600,false,NULL,100,false),
+      ($3,'Older',now()-interval '1 day',now(),$4,'Author',600,false,NULL,100,false)
+    SQL
+  user
+end
+
 Spectator.describe "Route regressions" do
   before_all do
     PG_DB.exec("DROP SCHEMA public CASCADE")
@@ -482,6 +564,133 @@ Spectator.describe "Route regressions" do
     ensure
       CONFIG.cache_annotations = previous
     end
+  end
+
+  it "removes the same playlist entry exactly once across concurrent web and API requests" do
+    user = route_user("remove-race@example.test")
+    playlist = IV::Playlists::Playlists.create_playlist("remove", PlaylistPrivacy::Private, user)
+    IV::Playlists::Playlists.add_video(playlist.id, get_video("web12345678"))
+    index = IV::Database::Playlists.select(id: playlist.id).not_nil!.index.first
+    statuses = race_playlist_edits(user, playlist.id, index)
+    saved = IV::Database::Playlists.select(id: playlist.id).not_nil!
+    expect(saved.video_count).to eq(0)
+    expect(saved.index).to be_empty
+    expect(IV::Database::PlaylistVideos.select_ids(saved.id, saved.index)).to be_empty
+    expect(statuses.last).to eq(404)
+    expect([200, 204]).to contain(statuses.first)
+  end
+
+  it "allows only one concurrent web or API addition into the last playlist slot" do
+    user = route_user("add-race@example.test")
+    playlist = IV::Playlists::Playlists.create_playlist("add", PlaylistPrivacy::Private, user)
+    old_limit = CONFIG.playlist_length_limit
+    begin
+      CONFIG.playlist_length_limit = 1
+      statuses = race_playlist_edits(user, playlist.id)
+      saved = IV::Database::Playlists.select(id: playlist.id).not_nil!
+      expect(saved.video_count).to eq(1)
+      expect(saved.index.size).to eq(1)
+      expect(PG_DB.query_all("SELECT index FROM playlist_videos WHERE plid=$1", playlist.id, as: Int64)).to eq(saved.index)
+      expect(statuses.last).to eq(400)
+      expect([200, 201]).to contain(statuses.first)
+    ensure
+      CONFIG.playlist_length_limit = old_limit
+    end
+  end
+
+  it "rolls back playlist item writes when updating the parent fails" do
+    playlist = IV::Playlists::Playlists.create_playlist("rollback", PlaylistPrivacy::Private, route_user)
+    PG_DB.exec("ALTER TABLE playlists ADD CONSTRAINT reject_count CHECK (video_count = 0) NOT VALID")
+    begin
+      expect { IV::Playlists::Playlists.add_video(playlist.id, get_video("web12345678")) }.to raise_error(PQ::PQError, /reject_count/)
+      expect(IV::Database::PlaylistVideos.select_ids(playlist.id, playlist.index)).to be_empty
+    ensure
+      PG_DB.exec("ALTER TABLE playlists DROP CONSTRAINT reject_count")
+    end
+  end
+
+  it "retains children when deletion of their playlist fails" do
+    playlist = IV::Playlists::Playlists.create_playlist("protected", PlaylistPrivacy::Private, route_user)
+    IV::Playlists::Playlists.add_video(playlist.id, get_video("web12345678"))
+    PG_DB.exec("CREATE TABLE protect_playlist (id text REFERENCES playlists(id))")
+    begin
+      PG_DB.exec("INSERT INTO protect_playlist VALUES ($1)", playlist.id)
+      expect { IV::Database::Playlists.delete(playlist.id) }.to raise_error(PQ::PQError, /protect_playlist/)
+      saved = IV::Database::Playlists.select(id: playlist.id).not_nil!
+      expect(IV::Database::PlaylistVideos.select_ids(saved.id, saved.index)).to eq(["web12345678"])
+    ensure
+      PG_DB.exec("DROP TABLE protect_playlist")
+    end
+  end
+
+  it "preserves unread notifications when the feed query fails" do
+    user = inbox_user("failed")
+    PG_DB.exec("ALTER TABLE channel_videos RENAME TO unavailable_videos")
+    begin
+      expect(IV::Routes::Feeds.subscriptions(route_env("/feed/subscriptions", user))).to be_empty
+      expect(IV::Database::Users.select_notifications(user)).to eq(%w[failed-first failed-second])
+    ensure
+      PG_DB.exec("ALTER TABLE unavailable_videos RENAME TO channel_videos")
+    end
+  end
+
+  it "keeps a notification delivered after the feed read but before acknowledgement" do
+    user = inbox_user("delivery")
+    env = route_env("/feed/subscriptions", user)
+    result = Channel(Exception?).new(1)
+    PG_DB.transaction do |tx|
+      IV::Database::Users.add_multiple_notifications(user.subscriptions.first, ["arriving"], tx.connection)
+      spawn do
+        begin
+          IV::Routes::Feeds.subscriptions(env)
+          result.send(nil)
+        rescue ex
+          result.send(ex)
+        end
+      end
+      wait_for_writers(tx.connection, 1)
+    end
+    if error = result.receive
+      raise error
+    end
+    expect(IV::Database::Users.select_notifications(user)).to eq(["arriving"])
+    expect(env.get("user").as(IV::User).notifications).to eq(["arriving"])
+  end
+
+  {% for number in [1, 2] %}
+    it "acknowledges only page {{number}} of a notifications-only feed" do
+      page = {{number}}
+      user = inbox_user("page#{page}", true)
+      ids = user.notifications.dup
+      env = route_env("/feed/subscriptions?max_results=1&page=#{page}", user)
+      expect(IV::Routes::Feeds.subscriptions(env)).to eq([ids[page - 1]])
+      expect(IV::Database::Users.select_notifications(user)).to eq([ids[2 - page]])
+      expect(env.get("user").as(IV::User).notifications).to eq([ids[2 - page]])
+    end
+  {% end %}
+
+  it "links to the next unread item after removing the current page from the inbox" do
+    user = inbox_user("next", true)
+    env = route_env("/feed/subscriptions?max_results=1", user)
+    expect(IV::Routes::Feeds.subscriptions(env)).to eq(["next-first"])
+    html = XML.parse_html(env.get("feed_html").as(String))
+    link = html.xpath_string("string(//div[contains(@class,'page-next-container')]/a/@href)")
+    expect(link).to contain("max_results=1")
+    expect(IV::Routes::Feeds.subscriptions(route_env(link, user))).to eq(["next-second"])
+    expect(IV::Database::Users.select_notifications(user)).to be_empty
+  end
+
+  it "acknowledges nothing on an empty feed" do
+    user = inbox_user("empty")
+    expect(IV::Routes::Feeds.subscriptions(route_env("/feed/subscriptions?group=missing", user))).to be_empty
+    expect(IV::Database::Users.select_notifications(user)).to eq(%w[empty-first empty-second])
+  end
+
+  it "preserves notifications from other groups" do
+    user = inbox_user("group")
+    PG_DB.exec("INSERT INTO subscription_groups VALUES ($1, 'one', $2)", user.email, [user.subscriptions.first])
+    expect(IV::Routes::Feeds.subscriptions(route_env("/feed/subscriptions?group=one", user))).to eq(["group-first"])
+    expect(IV::Database::Users.select_notifications(user)).to eq(["group-second"])
   end
 
   it "persists web and API additions with the same playlist ordering and API location" do
@@ -967,7 +1176,6 @@ Spectator.describe "Route regressions" do
     video = PlaylistVideo.new({id: "abcdefghijk", title: "example", author: "author", ucid: "channel",
                                length_seconds: 1, published: Time.utc, plid: playlist.id, live_now: false, index: 1_i64})
     Invidious::Database::PlaylistVideos.insert(video)
-    Invidious::Database::Playlists.update_video_added(playlist.id, video.index)
     env = route_env("/embed/?list=#{playlist.id}&index=0")
     Invidious::Routes::Embed.redirect(env)
     expect(env.response.headers["Location"]?).to eq("/embed/abcdefghijk?list=#{playlist.id}&index=0")

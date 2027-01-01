@@ -359,15 +359,18 @@ module Invidious::Routes::Playlists
         end
       end
 
-      Invidious::Playlists::Playlists.add_video(playlist_id, video)
+      begin
+        Invidious::Playlists::Playlists.add_video(playlist_id, video)
+      rescue ex : NotFoundException
+        return Errors.error_json(404, ex)
+      rescue ex : InfoException
+        return redirect ? Errors.error_template(400, ex) : Errors.error_json(400, ex)
+      end
     when "remove_video"
       index = env.params.query["set_video_id"].to_i64?
-      if index.nil? || !playlist.index.includes? index
+      if index.nil? || !Invidious::Database::PlaylistVideos.delete(index, playlist_id)
         return Errors.error_json(404, "Playlist does not contain index")
       end
-
-      Invidious::Database::PlaylistVideos.delete(index, playlist_id)
-      Invidious::Database::Playlists.update_video_removed(playlist_id, index)
     when nil
       return Errors.error_json(400, "Missing action")
     else

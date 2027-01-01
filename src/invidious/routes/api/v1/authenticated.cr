@@ -357,13 +357,19 @@ module Invidious::Routes::API::V1::Authenticated
       return Errors.error_json(500, InfoException.new(HTML.unescape(video.subreason || video.reason || "Video unavailable")))
     end
 
-    playlist_video = Invidious::Playlists::Playlists.add_video(plid, video)
+    begin
+      playlist_video, position = Invidious::Playlists::Playlists.add_video(plid, video)
+    rescue ex : NotFoundException
+      return Errors.error_json(404, ex)
+    rescue ex : InfoException
+      return Errors.error_json(400, ex)
+    end
 
     env.response.headers["Location"] = "#{HOST_URL}/api/v1/auth/playlists/#{plid}/videos/#{playlist_video.index.to_u64.to_s(16).upcase}"
     env.response.status_code = 201
 
     JSON.build do |json|
-      playlist_video.to_json(json, index: playlist.index.size)
+      playlist_video.to_json(json, index: position)
     end
   end
 
@@ -383,12 +389,9 @@ module Invidious::Routes::API::V1::Authenticated
       return Errors.error_json(403, "Invalid user")
     end
 
-    if !playlist.index.includes? index
+    unless Invidious::Database::PlaylistVideos.delete(index, plid)
       return Errors.error_json(404, "Playlist does not contain index")
     end
-
-    Invidious::Database::PlaylistVideos.delete(index, plid)
-    Invidious::Database::Playlists.update_video_removed(plid, index)
 
     env.response.status_code = 204
   end

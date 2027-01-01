@@ -20,13 +20,12 @@ module Invidious::Database::Playlists
 
   # deletes the given playlist and connected playlist videos
   def delete(id : String)
-    PlaylistVideos.delete_by_playlist(id)
-    request = <<-SQL
-      DELETE FROM playlists *
-      WHERE id = $1
-      SQL
-
-    PG_DB.exec(request, id)
+    PG_DB.transaction do |tx|
+      conn = tx.connection
+      conn.query_one?("SELECT id FROM playlists WHERE id = $1 FOR UPDATE", id, as: String)
+      conn.exec("DELETE FROM playlist_videos WHERE plid = $1", id)
+      conn.exec("DELETE FROM playlists WHERE id = $1", id)
+    end
   end
 
   # -------------------
@@ -61,30 +60,6 @@ module Invidious::Database::Playlists
       SQL
 
     PG_DB.exec(request, id)
-  end
-
-  def update_video_added(id : String, index : String | Int64)
-    request = <<-SQL
-      UPDATE playlists
-      SET index = array_append(index, $1),
-          video_count = cardinality(index) + 1,
-          updated = now()
-      WHERE id = $2
-      SQL
-
-    PG_DB.exec(request, index, id)
-  end
-
-  def update_video_removed(id : String, index : String | Int64)
-    request = <<-SQL
-      UPDATE playlists
-      SET index = array_remove(index, $1),
-          video_count = cardinality(index) - 1,
-          updated = now()
-      WHERE id = $2
-      SQL
-
-    PG_DB.exec(request, index, id)
   end
 
   # -------------------
@@ -201,33 +176,48 @@ module Invidious::Database::PlaylistVideos
   #  Insert / Delete
   # -------------------
 
-  def insert(video : PlaylistVideo)
-    video_array = video.to_a
+  # Return the position from the locked order, not the route's earlier snapshot.
+  def insert(video : PlaylistVideo) : Int32
+    PG_DB.transaction do |tx|
+      conn = tx.connection
+      position = conn.query_one?("SELECT cardinality(index) FROM playlists WHERE id = $1 FOR UPDATE", video.plid, as: Int32)
+      raise NotFoundException.new("Playlist does not exist.") unless position
+      if position >= CONFIG.playlist_length_limit
+        raise InfoException.new("Playlist cannot have more than #{CONFIG.playlist_length_limit} videos")
+      end
 
-    request = <<-SQL
-      INSERT INTO playlist_videos (#{PlaylistVideo::SQL_COLUMNS})
-      VALUES (#{arg_array(video_array)})
-      SQL
-
-    PG_DB.exec(request, args: video_array)
+      video_array = video.to_a
+      conn.exec(<<-SQL, args: video_array)
+        INSERT INTO playlist_videos (#{PlaylistVideo::SQL_COLUMNS})
+        VALUES (#{arg_array(video_array)})
+        SQL
+      conn.exec(<<-SQL, video.index, video.plid)
+        UPDATE playlists
+        SET index = array_append(index, $1),
+            video_count = cardinality(array_append(index, $1)),
+            updated = now()
+        WHERE id = $2
+        SQL
+      position
+    end.not_nil!
   end
 
-  def delete(index, plid : String)
-    request = <<-SQL
-      DELETE FROM playlist_videos *
-      WHERE index = $1 AND plid = $2
-      SQL
+  def delete(index : Int64, plid : String) : Bool
+    PG_DB.transaction do |tx|
+      conn = tx.connection
+      # UPDATE rechecks membership after waiting for a concurrent edit.
+      result = conn.exec(<<-SQL, index, plid)
+        UPDATE playlists
+        SET index = array_remove(index, $1),
+            video_count = cardinality(array_remove(index, $1)),
+            updated = now()
+        WHERE id = $2 AND $1 = ANY(index)
+        SQL
+      next false if result.rows_affected == 0
 
-    PG_DB.exec(request, index, plid)
-  end
-
-  def delete_by_playlist(plid : String)
-    request = <<-SQL
-      DELETE FROM playlist_videos *
-      WHERE plid = $1
-      SQL
-
-    PG_DB.exec(request, plid)
+      conn.exec("DELETE FROM playlist_videos WHERE index = $1 AND plid = $2", index, plid)
+      true
+    end.not_nil!
   end
 
   # -------------------

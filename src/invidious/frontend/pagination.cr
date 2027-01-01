@@ -17,7 +17,7 @@ module Invidious::Frontend::Pagination
     str << "</a>"
   end
 
-  def nav_numeric(locale : String?, *, base_url : String | URI, current_page : Int, show_next : Bool = true)
+  def nav_numeric(locale : String?, *, base_url : String | URI, current_page : Int, show_next : Bool = true, next_page : Int? = nil)
     return String.build do |str|
       str << %(<div class="h-box">\n)
       str << %(<div class="page-nav-container flexible">\n)
@@ -35,7 +35,7 @@ module Invidious::Frontend::Pagination
       str << %(<div class="page-next-container flex-right">)
 
       if show_next
-        params_next = URI::Params{"page" => (current_page + 1).to_s}
+        params_next = URI::Params{"page" => (next_page || current_page + 1).to_s}
         url_next = HttpServer::Utils.add_params_to_url(base_url, params_next)
 
         page_link(str, locale, url_next.to_s, "Next page", forward: true)

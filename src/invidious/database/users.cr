@@ -155,14 +155,18 @@ module Invidious::Database::Users
     PG_DB.exec(request, vid, user.email)
   end
 
-  def clear_notifications(user : User)
-    request = <<-SQL
+  def acknowledge_notifications(user : User, seen : Array(String)) : Array(String)
+    # Subtract from the current row so concurrent deliveries survive the feed read.
+    PG_DB.query_one(<<-SQL, user.email, seen, as: Array(String))
       UPDATE users
-      SET notifications = '{}', updated = now()
+      SET notifications = ARRAY(
+            SELECT id FROM unnest(notifications) WITH ORDINALITY AS inbox(id, ord)
+            WHERE NOT (id = ANY($2::text[])) ORDER BY ord
+          ),
+          updated = now()
       WHERE email = $1
+      RETURNING notifications
       SQL
-
-    PG_DB.exec(request, user.email)
   end
 
   # -------------------
