@@ -108,10 +108,6 @@
                 setStatus('Submitted');
                 // Reload SB data so the new segment appears on the scrubber.
                 if (typeof setupSponsorBlock === 'function') {
-                    // Reset module state.
-                    if (typeof sponsorBlockSegments !== 'undefined') sponsorBlockSegments = [];
-                    if (typeof sponsorBlockReady !== 'undefined') sponsorBlockReady = false;
-                    if (typeof sponsorBlockInitialized !== 'undefined') sponsorBlockInitialized = false;
                     setupSponsorBlock(true);
                 }
             } else {

@@ -1,7 +1,7 @@
 'use strict';
 var notification_data = JSON.parse(document.getElementById('notification_data').textContent);
 
-/** Boolean meaning 'some tab have stream' */
+/** Identity of the tab currently holding the stream. */
 const STORAGE_KEY_STREAM = 'stream';
 /** Number of notifications. May be increased or reset */
 const STORAGE_KEY_NOTIF_COUNT = 'notification_count';
@@ -111,11 +111,29 @@ function start_stream_if_needed() {
     var page = notification_page;
     // random wait for other tabs set 'stream' flag
     setTimeout(function () {
-        if (page && page === notification_page && !notifications && !helpers.storage.get(STORAGE_KEY_STREAM)) {
-            // if no one set 'stream', set it by yourself and start stream
-            helpers.storage.set(STORAGE_KEY_STREAM, true);
+        if (!page || page !== notification_page || notifications || page.waiting) return;
+        function start() {
+            page.owner = Math.random().toString(36).slice(2);
+            helpers.storage.set(STORAGE_KEY_STREAM, page.owner);
             notifications = notifications_mock;
             get_subscriptions();
+        }
+
+        // The storage flag alone cannot arbitrate simultaneous readers.
+        if (navigator.locks) {
+            page.waiting = true;
+            navigator.locks.request('invidious-notifications', {mode: 'exclusive'}, function (lock) {
+                if (!lock || page !== notification_page) return;
+                return new Promise(function (release) {
+                    page.release = release;
+                    start();
+                });
+            }).catch(function () {
+                page.waiting = false;
+                if (page === notification_page && !helpers.storage.get(STORAGE_KEY_STREAM)) start();
+            });
+        } else if (!helpers.storage.get(STORAGE_KEY_STREAM)) {
+            start();
         }
     }, Math.random() * 1000 + 50); // [0.050 .. 1.050) second
 }
@@ -125,14 +143,18 @@ addEventListener('storage', function (e) {
     if (e.key === STORAGE_KEY_NOTIF_COUNT)
         update_ticker_count();
 
-    // if 'stream' key was removed
-    if (e.key === STORAGE_KEY_STREAM && !helpers.storage.get(STORAGE_KEY_STREAM)) {
-        if (notifications) {
-            // restore it if we have active stream
-            helpers.storage.set(STORAGE_KEY_STREAM, true);
-        } else {
-            start_stream_if_needed();
-        }
+    if (e.key !== STORAGE_KEY_STREAM || !notification_page) return;
+    var owner = helpers.storage.get(STORAGE_KEY_STREAM);
+    if (!owner) {
+        if (notifications) helpers.storage.set(STORAGE_KEY_STREAM, notification_page.owner);
+        else start_stream_if_needed();
+    } else if (notifications && !notification_page.release && owner !== notification_page.owner) {
+        // Without Web Locks two tabs can both start. The last storage write
+        // wins. Detach stale callbacks before closing the losing connection.
+        var stream = notifications;
+        notifications = null;
+        notification_page = {};
+        stream.close();
     }
 });
 
@@ -149,11 +171,14 @@ addEventListener('load', function () {
 // Release the connection on navigation, including back/forward cache entries.
 // Detach first so aborting the stream cannot schedule a reconnect.
 addEventListener('pagehide', function () {
+    var page = notification_page;
     notification_page = null;
+    if (page && page.release) page.release();
     var stream = notifications;
     notifications = null;
     if (stream) {
-        helpers.storage.remove(STORAGE_KEY_STREAM);
+        if (page && helpers.storage.get(STORAGE_KEY_STREAM) === page.owner)
+            helpers.storage.remove(STORAGE_KEY_STREAM);
         stream.close();
     }
 });

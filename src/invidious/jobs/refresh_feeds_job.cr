@@ -10,65 +10,68 @@ class Invidious::Jobs::RefreshFeedsJob < Invidious::Jobs::BaseJob
     active_channel = ::Channel(Bool).new
 
     loop do
-      db.query("SELECT email FROM users WHERE feed_needs_update = true OR feed_needs_update IS NULL") do |rs|
-        rs.each do
-          email = rs.read(String)
-          view_name = "subscriptions_#{sha256(email)}"
+      begin
+        db.query("SELECT email FROM users WHERE feed_needs_update = true OR feed_needs_update IS NULL") do |rs|
+          rs.each do
+            email = rs.read(String)
+            view_name = "subscriptions_#{sha256(email)}"
 
-          if active_fibers >= max_fibers
-            active_channel.receive
-            active_fibers -= 1
-          end
-
-          active_fibers += 1
-          spawn do
-            begin
-              # Drop outdated views
-              column_array = Invidious::Database.get_column_array(db, view_name)
-              ChannelVideo.type_array.each_with_index do |name, i|
-                if name != column_array[i]?
-                  LOGGER.info("RefreshFeedsJob: DROP MATERIALIZED VIEW #{view_name}")
-                  db.exec("DROP MATERIALIZED VIEW #{view_name}")
-                  raise "view does not exist"
-                end
-              end
-
-              if !db.query_one("SELECT pg_get_viewdef('#{view_name}')", as: String).includes? "WHERE ((cv.ucid = ANY (u.subscriptions))"
-                LOGGER.info("RefreshFeedsJob: Materialized view #{view_name} is out-of-date, recreating...")
-                db.exec("DROP MATERIALIZED VIEW #{view_name}")
-              end
-
-              db.exec("REFRESH MATERIALIZED VIEW #{view_name}")
-              db.exec("UPDATE users SET feed_needs_update = false WHERE email = $1", email)
-            rescue
-              # Rename old views
-              begin
-                legacy_view_name = "subscriptions_#{sha256(email)[0..7]}"
-
-                db.exec("SELECT * FROM #{legacy_view_name} LIMIT 0")
-                LOGGER.info("RefreshFeedsJob: RENAME MATERIALIZED VIEW #{legacy_view_name}")
-                db.exec("ALTER MATERIALIZED VIEW #{legacy_view_name} RENAME TO #{view_name}")
-              rescue
-                begin
-                  # While iterating through, we may have an email stored from a deleted account
-                  if db.query_one?("SELECT true FROM users WHERE email = $1", email, as: Bool)
-                    LOGGER.info("RefreshFeedsJob: CREATE #{view_name}")
-                    db.exec("CREATE MATERIALIZED VIEW #{view_name} AS #{Invidious::User::Users::MATERIALIZED_VIEW_SQL.call(email)}")
-                    db.exec("UPDATE users SET feed_needs_update = false WHERE email = $1", email)
-                  end
-                rescue ex
-                  LOGGER.error("RefreshFeedJobs: REFRESH #{email} : #{ex.message}")
-                end
-              end
+            if active_fibers >= max_fibers
+              active_channel.receive
+              active_fibers -= 1
             end
 
-            active_channel.send(true)
+            active_fibers += 1
+            spawn do
+              begin
+                refresh(email, view_name)
+              rescue ex
+                LOGGER.error("RefreshFeedsJob: #{email}: #{ex.message}")
+              ensure
+                active_channel.send(true)
+              end
+            end
           end
+        end
+      rescue ex
+        LOGGER.error("RefreshFeedsJob: scan failed: #{ex.message}")
+      end
+      sleep 5.seconds
+      Fiber.yield
+    end
+  end
+
+  private def refresh(email, view_name)
+    db.transaction do |tx|
+      conn = tx.connection
+      # Serialize the view snapshot and acknowledgement with dirty writers.
+      # A later writer waits and leaves the flag set for the next cycle.
+      next unless conn.query_one?("SELECT true FROM users WHERE email = $1 AND feed_needs_update IS NOT FALSE FOR UPDATE", email, as: Bool)
+
+      exists = conn.query_one("SELECT to_regclass($1) IS NOT NULL", view_name, as: Bool)
+      unless exists
+        legacy = "subscriptions_#{sha256(email)[0..7]}"
+        if conn.query_one("SELECT to_regclass($1) IS NOT NULL", legacy, as: Bool)
+          conn.exec("ALTER MATERIALIZED VIEW #{legacy} RENAME TO #{view_name}")
+          exists = true
         end
       end
 
-      sleep 5.seconds
-      Fiber.yield
+      if exists
+        columns = Invidious::Database.get_column_array(conn, view_name)
+        definition = conn.query_one("SELECT pg_get_viewdef('#{view_name}')", as: String)
+        unless columns == ChannelVideo.type_array && definition.includes?("WHERE ((cv.ucid = ANY (u.subscriptions))")
+          conn.exec("DROP MATERIALIZED VIEW #{view_name}")
+          exists = false
+        end
+      end
+
+      if exists
+        conn.exec("REFRESH MATERIALIZED VIEW #{view_name}")
+      else
+        conn.exec("CREATE MATERIALIZED VIEW #{view_name} AS #{Invidious::User::Users::MATERIALIZED_VIEW_SQL.call(email)}")
+      end
+      conn.exec("UPDATE users SET feed_needs_update = false WHERE email = $1", email)
     end
   end
 end

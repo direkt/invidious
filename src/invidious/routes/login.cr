@@ -112,11 +112,14 @@ module Invidious::Routes::Login
           end
         end
 
-        Invidious::Database::Users.insert(user)
-        Invidious::Database::SessionIDs.insert(sid, email)
-
-        view_name = "subscriptions_#{sha256(user.email)}"
-        PG_DB.exec("CREATE MATERIALIZED VIEW #{view_name} AS #{Invidious::User::Users::MATERIALIZED_VIEW_SQL.call(user.email)}")
+        user.preferences = env.get("preferences").as(Preferences) if env.request.cookies["PREFS"]?
+        PG_DB.transaction do |tx|
+          conn = tx.connection
+          Invidious::Database::Users.insert(user, db: conn)
+          Invidious::Database::SessionIDs.insert(sid, email, db: conn)
+          view_name = "subscriptions_#{sha256(user.email)}"
+          conn.exec("CREATE MATERIALIZED VIEW #{view_name} AS #{Invidious::User::Users::MATERIALIZED_VIEW_SQL.call(user.email)}")
+        end
 
         if alt = CONFIG.alternative_domains.index(host)
           env.response.cookies["SID"] = Invidious::User::Cookies.sid(CONFIG.alternative_domains[alt], sid)
@@ -125,9 +128,6 @@ module Invidious::Routes::Login
         end
 
         if env.request.cookies["PREFS"]?
-          user.preferences = env.get("preferences").as(Preferences)
-          Invidious::Database::Users.update_preferences(user)
-
           cookie = env.request.cookies["PREFS"]
           cookie.expires = Time.utc(1990, 1, 1)
           env.response.cookies << cookie

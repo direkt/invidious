@@ -27,8 +27,8 @@ module Invidious::Recommendations
     feedback : Array(Invidious::Database::RecommendationFeedbackRecord),
     cached : Invidious::Database::RecommendationFeedCacheRecord?,
     source_counts : Hash(String, Int32),
-    embedded_seed_count : Int64,
-    total_embedding_count : Int64
+    embedded_seed_count : Int64?,
+    total_embedding_count : Int64?
 
   def diagnostics(user : Invidious::User) : Diagnostics
     seeds = Invidious::Database::RecommendationSeeds.select_recent(
@@ -149,10 +149,10 @@ module Invidious::Recommendations
     end
   end
 
-  def clear_user_data(email : String)
-    Invidious::Database::RecommendationSeeds.clear(email)
-    Invidious::Database::RecommendationFeedback.clear(email)
-    Invidious::Database::RecommendationCaches.clear(email)
+  def clear_user_data(email : String, db = PG_DB)
+    Invidious::Database::RecommendationSeeds.clear(email, db)
+    Invidious::Database::RecommendationFeedback.clear(email, db)
+    Invidious::Database::RecommendationCaches.clear(email, db)
   end
 
   @@feed_locks = {} of String => {Mutex, Int32}

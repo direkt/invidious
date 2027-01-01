@@ -585,3 +585,140 @@ test('playlist stops spinning after exhausted retries', () => {
     assert.equal(elements.playlist.innerHTML, '');
     assert.equal(elements.continue.style.display, '');
 });
+
+test('two notification tabs reading the same empty flag elect one owner', () => {
+    const timers = [];
+    let locked = false;
+    const locks = {request(name, options, run) {
+        if (locked) return Promise.resolve(run(null));
+        locked = true;
+        return Promise.resolve(run({name})).finally(() => { locked = false; });
+    }};
+    const tabs = [page({}), page({})];
+    for (const {context, elements, listener} of tabs) {
+        elements.notification_data = {textContent: '{}'};
+        context.navigator.locks = locks;
+        context.setTimeout = fn => timers.push(fn);
+        vm.runInNewContext(script('notifications.js'), context);
+        listener.load();
+    }
+    timers.splice(0).forEach(fn => fn());
+    assert.equal(tabs.flatMap(tab => tab.requests).length, 1);
+    tabs.forEach(tab => tab.listener.pagehide());
+});
+
+function sponsorRequests() {
+    const {context, requests} = page({});
+    context.video_data = {id: 'video', sponsor_block: true, sponsor_block_categories: ['intro']};
+    context.player = {on() {}, off() {}, duration: () => 90};
+    context.document.querySelectorAll = () => [];
+    vm.runInNewContext(script('watch.js'), context);
+    context.setupSponsorBlock();
+    return {context, requests};
+}
+
+test('a late SponsorBlock response cannot replace refreshed segments', () => {
+    const {context, requests} = sponsorRequests();
+    context.sponsorBlockInitialized = false;
+    context.setupSponsorBlock(true);
+    requests[1][3].on200([{category: 'intro', segment: [20, 30]}]);
+    requests[0][3].on200([{category: 'intro', segment: [1, 9]}]);
+    assert.equal(context.sponsorBlockSegments[0].start, 20);
+});
+
+test('failed SponsorBlock fetch permits another attempt', () => {
+    const {context, requests} = sponsorRequests();
+    requests[0][3].onTotalFail?.();
+    context.setupSponsorBlock();
+    assert.equal(requests.length, 2);
+});
+
+function webPlayer(getInfo, decipher, choose) {
+    const installed = [], timers = new Map();
+    const context = {URL, TextEncoder, btoa, AbortController, installed, choose,
+        setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+        clearTimeout(fn) { timers.delete(fn); },
+        SABRHelpers: {generateRandomString: () => 'test'},
+        tube: {getInfo, session: {player: {decipher}}},
+        setupSabrScheme(data) { installed.push(data.url); return {cleanup() {}}; }};
+    context.window = context;
+    vm.runInNewContext(script('sabr_player.js').replace('async function loadVideo(', `
+        player = {configure() {}, load() {}, addEventListener() {}};
+        videoElement = {removeAttribute() {}};
+        innertube = tube;
+        playerClient = () => 'WEB';
+        requestFiltersInstalled = true;
+        fetchOnesieConfig = mintContentWebPO = wireSabrStream = buildClientInfo =
+          applyPlaybackSettings = applyQualityPreference = applyCaptionPreference = () => {};
+        chooseCodecFamily = choose;
+        async function loadVideo(`), context);
+    return {installed, timers, load: id => context.SABRPlayer.loadVideo(id, null, {startTime: 0})};
+}
+
+const infoFor = id => ({playability_status: {status: 'OK'}, basic_info: {},
+    streaming_data: {adaptive_formats: [], server_abr_streaming_url: id && 'https://test/' + id},
+    toDash: () => '<MPD/>'});
+
+test('stalled WEB fallback has a deadline even when getInfo never settles', async () => {
+    const {load, timers} = webPlayer(() => new Promise(() => {}));
+    let outcome;
+    load('a').catch(error => { outcome = error.message; });
+    await new Promise(setImmediate);
+    for (const fn of timers.keys()) fn();
+    await new Promise(setImmediate);
+    assert.match(outcome || '', /timed out/i);
+});
+
+test('late decipher cannot overwrite a newer SABR scheme and DASH does not reuse it', async () => {
+    let finishA, finishB;
+    const {load, installed} = webPlayer(infoFor,
+        url => url.endsWith('/a') ? new Promise(resolve => { finishA = () => resolve(url); }) : url,
+        () => new Promise(resolve => { finishB = resolve; }));
+    const a = load('a');
+    await new Promise(setImmediate);
+    const b = load('b');
+    await new Promise(setImmediate);
+    finishA();
+    assert.equal((await a).superseded, true);
+    finishB();
+    await b;
+    assert.deepEqual(installed, ['https://test/b?alr=yes']);
+    const dash = load('');
+    await new Promise(setImmediate);
+    finishB();
+    await dash;
+    assert.equal(installed.length, 1);
+});
+
+test('a tab losing a storage-only election ignores its stale subscription response', () => {
+    const {context, elements, listener, requests, storage} = page({});
+    elements.notification_data = {textContent: '{}'};
+    const timers = [];
+    context.setTimeout = fn => timers.push(fn);
+    let started = 0;
+    context.SSE = class {
+        addEventListener() {}
+        stream() { started++; }
+        close() {}
+    };
+    vm.runInNewContext(script('notifications.js'), context);
+    listener.load();
+    timers.shift()();
+    storage.stream = 'other-tab';
+    listener.storage({key: 'stream'});
+    requests[0][3].on200([]);
+    listener.pagehide();
+    assert.equal(started, 0);
+    assert.equal(storage.stream, 'other-tab');
+});
+
+test('an unsuccessful forced segment refresh leaves the last good data usable', () => {
+    const {context, requests} = sponsorRequests();
+    requests[0][3].on200([{category: 'intro', segment: [20, 30]}]);
+    context.setupSponsorBlock(true);
+    requests[1][3].onNon200();
+    assert.equal(context.sponsorBlockReady, true);
+    assert.equal(context.sponsorBlockSegments[0].start, 20);
+    context.setupSponsorBlock();
+    assert.equal(requests.length, 3);
+});

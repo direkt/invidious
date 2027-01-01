@@ -101,10 +101,13 @@ module Invidious::Routes::Account
   def post_delete(env)
     with_verified_account(env) do |user, referer|
       view_name = "subscriptions_#{sha256(user.email)}"
-      Invidious::Recommendations.clear_user_data(user.email)
-      Invidious::Database::Users.delete(user)
-      Invidious::Database::SessionIDs.delete(email: user.email)
-      PG_DB.exec("DROP MATERIALIZED VIEW #{view_name}")
+      PG_DB.transaction do |tx|
+        conn = tx.connection
+        Invidious::Recommendations.clear_user_data(user.email, conn)
+        Invidious::Database::Users.delete(user, conn)
+        Invidious::Database::SessionIDs.delete(email: user.email, db: conn)
+        conn.exec("DROP MATERIALIZED VIEW IF EXISTS #{view_name}")
+      end
 
       env.request.cookies.each do |cookie|
         cookie.expires = Time.utc(1990, 1, 1)

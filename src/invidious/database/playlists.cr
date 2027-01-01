@@ -7,7 +7,7 @@ module Invidious::Database::Playlists
   #  Insert / delete
   # -------------------
 
-  def insert(playlist : InvidiousPlaylist)
+  def insert(playlist : InvidiousPlaylist, db = PG_DB)
     playlist_array = playlist.to_a
 
     request = <<-SQL
@@ -15,7 +15,7 @@ module Invidious::Database::Playlists
       VALUES (#{arg_array(playlist_array)})
       SQL
 
-    PG_DB.exec(request, args: playlist_array)
+    db.exec(request, args: playlist_array)
   end
 
   # deletes the given playlist and connected playlist videos
@@ -42,14 +42,14 @@ module Invidious::Database::Playlists
     PG_DB.exec(request, title, privacy, description, updated, id)
   end
 
-  def update_description(id : String, description)
+  def update_description(id : String, description, db = PG_DB)
     request = <<-SQL
       UPDATE playlists
       SET description = $1
       WHERE id = $2
       SQL
 
-    PG_DB.exec(request, description, id)
+    db.exec(request, description, id)
   end
 
   def update_subscription_time(id : String)
@@ -177,8 +177,8 @@ module Invidious::Database::PlaylistVideos
   # -------------------
 
   # Return the position from the locked order, not the route's earlier snapshot.
-  def insert(video : PlaylistVideo) : Int32
-    PG_DB.transaction do |tx|
+  def insert(video : PlaylistVideo, db = PG_DB) : Int32
+    db.transaction do |tx|
       conn = tx.connection
       position = conn.query_one?("SELECT cardinality(index) FROM playlists WHERE id = $1 FOR UPDATE", video.plid, as: Int32)
       raise NotFoundException.new("Playlist does not exist.") unless position

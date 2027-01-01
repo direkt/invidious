@@ -388,10 +388,17 @@ var SABRPlayer = (function () {
   // aborted, including a response body still being read, and the promise rejects.
   async function withRequestDeadline(ms, message, fn) {
     var controller = new AbortController();
-    var timer = setTimeout(function () { controller.abort(new Error(message)); }, ms);
+    var timer;
+    var deadline = new Promise(function (_, reject) {
+      timer = setTimeout(function () {
+        var error = new Error(message);
+        controller.abort(error);
+        reject(error);
+      }, ms);
+    });
     requestDeadline = controller.signal;
     try {
-      return await fn();
+      return await Promise.race([fn(), deadline]);
     } finally {
       clearTimeout(timer);
       if (requestDeadline === controller.signal) requestDeadline = null;
@@ -1188,7 +1195,6 @@ var SABRPlayer = (function () {
         videoInfo.player_config.media_common_config.media_ustreamer_request_config.video_playback_ustreamer_config || '',
       clientInfo: clientInfo
     };
-    SABRPlayer._lastSabrData = sabrData;
 
     var adaptiveFormats = streamingData.adaptive_formats;
     var duration = Infinity;
@@ -1213,7 +1219,10 @@ var SABRPlayer = (function () {
       chapters: []
     };
 
-    return 'data:' + window.MANIFEST_TYPE_SABR + ',' + encodeURIComponent(JSON.stringify(sabrManifest));
+    return {
+      uri: 'data:' + window.MANIFEST_TYPE_SABR + ',' + encodeURIComponent(JSON.stringify(sabrManifest)),
+      data: sabrData
+    };
   }
 
   function getPlayerWidth() { return videoElement ? videoElement.clientWidth : 1280; }
@@ -1665,7 +1674,9 @@ var SABRPlayer = (function () {
         console.info('[SABRPlayer]', 'Player response fetched via Onesie (WEB)');
       } catch (onesieErr) {
         console.warn('[SABRPlayer]', 'Onesie player request failed, falling back to getInfo:', onesieErr);
-        videoInfo = await innertube.getInfo(videoId, { po_token: poToken || undefined });
+        videoInfo = await withRequestDeadline(PLAYER_REQUEST_TIMEOUT_MS, 'Timed out fetching the player response', function () {
+          return innertube.getInfo(videoId, { po_token: poToken || undefined });
+        });
       }
       if (!videoInfo || !videoInfo.playability_status || videoInfo.playability_status.status !== 'OK') {
         var reason = (videoInfo && videoInfo.playability_status && videoInfo.playability_status.reason) || 'Unknown error';
@@ -1717,7 +1728,8 @@ var SABRPlayer = (function () {
           }
         }
 
-        manifestUri = buildSabrManifest(videoInfo, poToken, clientInfo);
+        var sabr = buildSabrManifest(videoInfo, poToken, clientInfo);
+        manifestUri = sabr && sabr.uri;
         if (!manifestUri) {
           // No SABR URL available - fall back to DASH.
           var dashManifest = await videoInfo.toDash({ manifest_options: { captions_format: 'vtt', include_thumbnails: false } });
@@ -1803,12 +1815,12 @@ var SABRPlayer = (function () {
       // Register the sabr: scheme only now, right before loading: Shaka looks the
       // scheme up on each request, so until then the stream still playing (on a
       // server-requested reload) keeps its own handler and session.
-      if (!isLive && window.setupSabrScheme && SABRPlayer._lastSabrData) {
+      if (!isLive && window.setupSabrScheme && sabr) {
         if (sabrStream) {
           try { sabrStream.cleanup(); } catch (e) {}
         }
         sabrStream = window.setupSabrScheme(
-          SABRPlayer._lastSabrData, getPlayer, getManifest, getPlayerWidth, getPlayerHeight, poTokenMinter()
+          sabr.data, getPlayer, getManifest, getPlayerWidth, getPlayerHeight, poTokenMinter()
         );
         wireSabrStream(loadVideo);
       }

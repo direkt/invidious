@@ -7,7 +7,7 @@ module Invidious::Database::SessionIDs
   #  Insert
   # -------------------
 
-  def insert(sid : String, email : String, handle_conflicts : Bool = false)
+  def insert(sid : String, email : String, handle_conflicts : Bool = false, db = PG_DB)
     request = <<-SQL
       INSERT INTO session_ids (#{SessionId::SQL_COLUMNS})
       VALUES ($1, $2, now())
@@ -15,7 +15,7 @@ module Invidious::Database::SessionIDs
 
     request += " ON CONFLICT (id) DO NOTHING" if handle_conflicts
 
-    PG_DB.exec(request, sid, email)
+    db.exec(request, sid, email)
   end
 
   # -------------------
@@ -31,13 +31,13 @@ module Invidious::Database::SessionIDs
     PG_DB.exec(request, sid)
   end
 
-  def delete(*, email : String)
+  def delete(*, email : String, db = PG_DB)
     request = <<-SQL
       DELETE FROM session_ids *
       WHERE email = $1
       SQL
 
-    PG_DB.exec(request, email)
+    db.exec(request, email)
   end
 
   def delete(*, sid : String, email : String)

@@ -1,6 +1,8 @@
 # Run only against a disposable pgvector database named invidious_review:
 # INVIDIOUS_TEST_DATABASE_URL=postgres://.../invidious_review crystal spec spec/integration/route_regressions.check.cr
 require "crypto/bcrypt/password"
+require "athena-negotiation"
+require "../../src/invidious/user/captcha"
 require "../config_helper"
 require "../../src/invidious/recommendations"
 require "../parsers_helper"
@@ -78,6 +80,12 @@ end
 module Errors
   macro templated(name)
     rendered {{ name }}
+  end
+end
+
+module Invidious::Routes::Login
+  macro templated(name)
+    ""
   end
 end
 
@@ -273,6 +281,8 @@ module Invidious::Routes::VideoPlayback
   COMPANION_POOL = Companion
 
   class SegmentClient
+    class_property closed = 0
+
     def head(url, headers)
       HTTP::Client::Response.new(200)
     end
@@ -280,10 +290,18 @@ module Invidious::Routes::VideoPlayback
     def get(url, headers, &)
       raise "Incorrect playback headers" if headers["Range"]? != "bytes=2-4" || headers.has_key?("Cookie")
       status = URI.parse(url).query_params["sq"].to_i
-      yield HTTP::Client::Response.new(status, body_io: IO::Memory.new("segment"))
+      raise IO::Error.new("upstream disconnected") if status == 501
+      if status == 302
+        yield HTTP::Client::Response.new(302, headers: HTTP::Headers{"Location" => "https://video.googlevideo.com/videoplayback?sq=206"})
+      elsif status == 200
+        yield HTTP::Client::Response.new(200, body_io: IO::Memory.new)
+      else
+        yield HTTP::Client::Response.new(status, body_io: IO::Memory.new("segment"))
+      end
     end
 
     def close
+      self.class.closed += 1
     end
   end
 
@@ -834,6 +852,63 @@ Spectator.describe "Route regressions" do
     expect(params.fetch_all("lang")).to eq(["en", "ar"])
     expect(params["mime"]).to eq("video/mp4")
     expect(params["path"]).to eq(env.request.path)
+  end
+
+  {% for status in [200, 501, 302] %}
+    it "closes the upstream and avoids false success on live segment {{status}}" do
+      client = IV::Routes::VideoPlayback::SegmentClient
+      client.closed = 0
+      env = route_env("/videoplayback?host=video.googlevideo.com&sq={{status}}")
+      env.request.headers["Range"] = "bytes=2-4"
+      IV::Routes::VideoPlayback.get_video_playback(env)
+      expect(env.response.status_code).to eq({{status}} == 302 ? 302 : 502)
+      expect(client.closed).to eq(1)
+    end
+  {% end %}
+
+  it "rolls back registration if creating the feed view fails" do
+    email = "failed-registration@example.test"
+    env = route_env("/login", route_user, "POST")
+    env.set("header_x-forwarded-host", "example.test")
+    env.params.body["email"] = email
+    env.params.body["password"] = "example"
+    previous = CONFIG.captcha_enabled
+    begin
+      CONFIG.captcha_enabled = false
+      PG_DB.exec("CREATE TABLE subscriptions_#{sha256(email)} (id text)")
+      expect { IV::Routes::Login.login(env) }.to raise_error(PQ::PQError, /already exists/)
+      expect(IV::Database::Users.select(email: email)).to be_nil
+      expect(IV::Database::SessionIDs.select_all(email)).to be_empty
+    ensure
+      CONFIG.captcha_enabled = previous
+    end
+  end
+
+  it "rolls back account cleanup if dropping a dependent feed view fails" do
+    user = route_user("failed-delete@example.test")
+    IV::Database::Users.insert(user)
+    IV::Database::SessionIDs.insert("delete-rollback", user.email)
+    IV::Database::RecommendationFeedback.set_hidden_video(user.email, "web12345678")
+    view = "subscriptions_#{sha256(user.email)}"
+    PG_DB.exec("CREATE MATERIALIZED VIEW #{view} AS SELECT 1 AS id")
+    PG_DB.exec("CREATE VIEW dependent_feed AS SELECT * FROM #{view}")
+    token = IV::Helpers::Tokens.generate_response("test-session", [":delete_account"], HMAC_KEY)
+    expect { IV::Routes::Account.post_delete(account_post("delete_account", user, token)) }.to raise_error(PQ::PQError, /depend/)
+    expect(IV::Database::Users.select(email: user.email)).not_to be_nil
+    expect(IV::Database::SessionIDs.select_email("delete-rollback")).to eq(user.email)
+    expect(IV::Database::RecommendationFeedback.select(user.email).size).to eq(1)
+  end
+
+  it "closes the live client when the downstream disconnects during delivery" do
+    client = IV::Routes::VideoPlayback::SegmentClient
+    client.closed = 0
+    env = route_env("/videoplayback?host=video.googlevideo.com&sq=206")
+    env.request.headers["Range"] = "bytes=2-4"
+    output = IO::Memory.new
+    output.close
+    env.response.output = output
+    IV::Routes::VideoPlayback.get_video_playback(env)
+    expect(client.closed).to eq(1)
   end
 
   it "returns live segment status for streamed data and empty errors" do

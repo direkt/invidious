@@ -430,12 +430,13 @@ Spectator.describe "Custom database features" do
 
   it "hides Shorts before paginating both Must Watch views" do
     PG_DB.using_connection do |conn|
-      %w[subscription_groups channel_videos videos].each do |table|
+      %w[users subscription_groups channel_videos videos].each do |table|
         conn.as(PG::Connection).exec_all(File.read("config/sql/#{table}.sql"))
       end
     end
     user = review_user(Preferences.from_json(%({"latest_only":true,"shorts_threshold":60})))
     groups = Invidious::Database::SubscriptionGroups
+    Invidious::Database::Users.insert(user)
     groups.save_must_watch(user, ["channel-a", "channel-a", "outside"])
     selected = groups.members(user.email, Invidious::Database::SubscriptionGroups::MUST_WATCH)
     expect(selected).to eq(["channel-a"])
@@ -1280,5 +1281,216 @@ Spectator.describe "Personalized recommendation data" do
     PG_DB.exec("UPDATE recommendation_seeds SET watched_at=now()-interval '2 days'")
     expect(embeddings.topic_penalties("test", ids, true)[ids.first]).to be > 0
     expect(embeddings.topic_penalties("test", ids, false)).to be_empty
+  end
+end
+
+module Invidious::Database::RecommendationCandidates
+  class_property review_fetches = 0
+
+  def self.get_playable_video(id : String) : Video
+    self.review_fetches += 1
+    raise "Unavailable metadata"
+  end
+end
+
+class Invidious::Jobs::EmbedVideosJob
+  include ReviewSingleCycle
+
+  private def request_embeddings(texts : Array(String)) : Array(Array(Float32))
+    texts.map { Array.new(384, 1_f32) }
+  end
+end
+
+private def await_locks(conn, count)
+  deadline = Time.monotonic + 4.seconds
+  loop do
+    waiting = conn.query_one("SELECT count(*) FROM pg_locks WHERE NOT granted AND (transactionid=txid_current()::text::xid OR database=(SELECT oid FROM pg_database WHERE datname=current_database()) OR locktype='advisory')", as: Int64)
+    break if waiting >= count
+    raise "Only #{waiting} writers blocked" if Time.monotonic > deadline
+    sleep 5.milliseconds
+  end
+end
+
+# Both clients start against the same committed state.
+private def race_writes(lock_sql, &write : Int32 ->)
+  done = Channel(Exception?).new(2)
+  PG_DB.transaction do |tx|
+    tx.connection.exec(lock_sql)
+    2.times do |i|
+      spawn do
+        begin
+          write.call(i)
+          done.send(nil)
+        rescue ex
+          done.send(ex)
+        end
+      end
+    end
+    await_locks(tx.connection, 2)
+  end
+  2.times do
+    if error = done.receive
+      raise error
+    end
+  end
+end
+
+Spectator.describe "Concurrent writes and worker recovery" do
+  before_each do
+    reset_review_database
+    Invidious::Database::Migrator.new(PG_DB).migrate
+  end
+
+  it "does not acknowledge a feed update committed during a refresh" do
+    user = review_user
+    user.feed_needs_update = true
+    Invidious::Database::Users.insert(user)
+    view = "subscriptions_#{sha256(user.email)}"
+    PG_DB.exec("CREATE MATERIALIZED VIEW #{view} AS #{Invidious::User::Users::MATERIALIZED_VIEW_SQL.call(user.email)}")
+    PG_DB.transaction do |tx|
+      tx.connection.exec("INSERT INTO channel_videos VALUES ('new','Upload',now(),now(),'channel-a','Author',600,false,NULL,1)")
+      tx.connection.exec("UPDATE users SET feed_needs_update = true")
+      expect { Invidious::Jobs::RefreshFeedsJob.new(PG_DB).begin }.to raise_error(ReviewCycleDone)
+      await_locks(tx.connection, 1)
+    end
+    deadline = Time.monotonic + 3.seconds
+    until PG_DB.query_one("SELECT NOT feed_needs_update FROM users", as: Bool)
+      raise "refresh did not complete" if Time.monotonic > deadline
+      sleep 10.milliseconds
+    end
+    expect(PG_DB.query_all("SELECT id FROM #{view}", as: String)).to eq(["new"])
+  end
+
+  it "keeps concurrent channel preferences exclusive" do
+    db = Invidious::Database::RecommendationFeedback
+    PG_DB.exec("CREATE FUNCTION hold_choice() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_advisory_xact_lock(72501); RETURN NEW; END'")
+    PG_DB.exec("CREATE TRIGGER hold_choice BEFORE INSERT ON recommendation_feedback FOR EACH ROW EXECUTE FUNCTION hold_choice()")
+    race_writes("SELECT pg_advisory_xact_lock(72501)") do |i|
+      db.set_channel_preference("user", "channel", %w[boost block][i])
+    end
+    expect(db.select("user").size).to eq(1)
+  end
+
+  it "does not commit earlier import sections or duplicate lists after a failed playlist write" do
+    user = review_user
+    Invidious::Database::Users.insert(user)
+    body = {subscriptions: ["added"], playlists: ["first", "second"].map { |title|
+      {title: title, privacy: "Private", description: "", videos: ["web12345678"]}
+    }}.to_json
+    PG_DB.exec("ALTER TABLE playlists ADD CONSTRAINT fail_import CHECK (title <> 'second')")
+    expect { Invidious::User::Import.from_invidious(user, body) }.to raise_error(PQ::PQError, /fail_import/)
+    PG_DB.exec("ALTER TABLE playlists DROP CONSTRAINT fail_import")
+    saved = Invidious::Database::Users.select(email: user.email).not_nil!
+    Invidious::User::Import.from_invidious(saved, body)
+    expect(Invidious::Database::Playlists.select_like_iv(user.email).map(&.title).sort!).to eq(%w[first second])
+    expect(saved.subscriptions).to eq(user.subscriptions)
+  end
+
+  it "does not stall a healthy notification listener behind a full queue" do
+    connections = Channel({Bool, Channel(PQ::Notification)}).new
+    job = Invidious::Jobs::NotificationJob.new(Channel(VideoNotification).new, connections, URI.parse(ENV["INVIDIOUS_TEST_DATABASE_URL"]))
+    spawn { job.begin }
+    slow = Channel(PQ::Notification).new(1)
+    fast = Channel(PQ::Notification).new(3)
+    connections.send({true, slow})
+    connections.send({true, fast})
+    2.times { |i| PG_DB.exec("SELECT pg_notify('notifications', $1)", i.to_s) }
+    2.times do |i|
+      select
+      when event = fast.receive
+        expect(event.payload).to eq(i.to_s)
+      when timeout(2.seconds)
+        raise "Healthy reader stalled"
+      end
+    end
+    expect(slow.closed?).to be_true
+  end
+
+  it "keeps membership unique when two stale subscription requests overlap" do
+    user = review_user
+    Invidious::Database::Users.insert(user)
+    race_writes("SELECT * FROM users FOR UPDATE") { |_| Invidious::Database::Users.subscribe_channel(user, "added") }
+    expect(Invidious::Database::Users.select(email: user.email).not_nil!.subscriptions.count("added")).to eq(1)
+  end
+
+  it "keeps Must Watch a subset of current subscriptions on generic and stale writes" do
+    user = review_user
+    Invidious::Database::Users.insert(user)
+    groups = Invidious::Database::SubscriptionGroups
+    groups.create(user.email, Invidious::Database::SubscriptionGroups::MUST_WATCH)
+    groups.add_channel(user.email, Invidious::Database::SubscriptionGroups::MUST_WATCH, "absent")
+    expect(groups.members(user.email, Invidious::Database::SubscriptionGroups::MUST_WATCH)).to be_empty
+    Invidious::Database::Users.unsubscribe_channel(user, "channel-a")
+    groups.save_must_watch(user, user.subscriptions)
+    expect(groups.members(user.email, Invidious::Database::SubscriptionGroups::MUST_WATCH)).to eq(["channel-b"])
+  end
+
+  it "distinguishes unavailable embedding metrics from an empty table" do
+    db = Invidious::Database::VideoEmbeddings
+    expect(db.count).to eq(0_i64)
+    PG_DB.exec("DROP TABLE video_embeddings")
+    expect(db.count).to be_nil
+    expect(db.count_for_video_ids(["missing"])).to be_nil
+  end
+
+  it "reaches the retry delay after a channel scan error" do
+    PG_DB.exec("DROP TABLE channels CASCADE")
+    expect { Invidious::Jobs::RefreshChannelsJob.new.begin }.to raise_error(ReviewCycleDone)
+  end
+
+  it "reaches the retry delay after a feed scan error" do
+    PG_DB.exec("DROP TABLE users CASCADE")
+    expect { Invidious::Jobs::RefreshFeedsJob.new(PG_DB).begin }.to raise_error(ReviewCycleDone)
+  end
+
+  it "embeds later candidates despite a permanently rejected first item" do
+    old = {CONFIG.embedder_batch_size, CONFIG.embedder_job_batch_limit}
+    begin
+      CONFIG.embedder_batch_size = CONFIG.embedder_job_batch_limit = 1
+      first, second = recommendation_test_item(1), recommendation_test_item(2)
+      Invidious::Database::RecommendationCandidates.upsert([first, second])
+      PG_DB.exec("ALTER TABLE video_embeddings ADD CONSTRAINT reject_first CHECK (video_id <> '#{first.id}')")
+      job = Invidious::Jobs::EmbedVideosJob.new
+      2.times { expect { job.begin }.to raise_error(ReviewCycleDone) }
+      expect(Invidious::Database::VideoEmbeddings.count_for_video_ids([second.id])).to eq(1_i64)
+    ensure
+      CONFIG.embedder_batch_size, CONFIG.embedder_job_batch_limit = old
+    end
+  end
+
+  it "applies a pending migration once across explicit runners" do
+    PG_DB.exec("DELETE FROM invidious_migrations WHERE version=23")
+    race_writes("LOCK TABLE playlists IN SHARE MODE") { |_| Invidious::Database::Migrator.new(PG_DB).migrate }
+    expect(PG_DB.query_one("SELECT count(*) FROM invidious_migrations WHERE version=23", as: Int64)).to eq(1_i64)
+  end
+
+  it "retries a failed migration without reapplying earlier committed versions" do
+    migrator = Invidious::Database::Migrator.new(PG_DB)
+    PG_DB.exec("DELETE FROM invidious_migrations WHERE version IN (22,23)")
+    PG_DB.exec("ALTER TABLE invidious_migrations ADD CONSTRAINT fail_version CHECK (version <> 23)")
+    expect { migrator.migrate }.to raise_error(PQ::PQError, /fail_version/)
+    expect(PG_DB.query_all("SELECT version FROM invidious_migrations WHERE version >= 22", as: Int64)).to eq([22_i64])
+    PG_DB.exec("ALTER TABLE invidious_migrations DROP CONSTRAINT fail_version")
+    migrator.migrate
+    expect(PG_DB.query_all("SELECT version FROM invidious_migrations WHERE version >= 22 ORDER BY version", as: Int64)).to eq([22_i64, 23_i64])
+  end
+
+  it "claims metadata repair once across replicas" do
+    db = Invidious::Database::RecommendationCandidates
+    item = recommendation_test_item(1)
+    item.ucid = ""
+    db.upsert([item])
+    db.review_fetches = 0
+    race_writes("LOCK TABLE recommendation_candidates IN SHARE MODE") { |_| db.repair_metadata(1) }
+    expect(db.review_fetches).to eq(1)
+  end
+
+  it "does not search a removed membership still in a populated view" do
+    user = review_user
+    PG_DB.exec("INSERT INTO channel_videos VALUES ('old','Music',now(),now(),'channel-a','Author',600,false,NULL,1)")
+    PG_DB.exec("CREATE MATERIALIZED VIEW subscriptions_#{sha256(user.email)} AS SELECT * FROM channel_videos")
+    user.subscriptions = ["channel-b"]
+    query = Invidious::Search::Query.new(HTTP::Params.parse("q=Music"), :subscriptions)
+    expect(Invidious::Search::Processors.subscriptions(query, user)).to be_empty
   end
 end

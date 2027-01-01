@@ -34,13 +34,14 @@ module Invidious::Database::VideoEmbeddings
       SQL
   end
 
-  def count : Int64
+  def count : Int64?
     PG_DB.query_one("SELECT COUNT(*) FROM video_embeddings WHERE starts_with(text_fingerprint, $1)", fingerprint_prefix, as: Int64)
-  rescue
-    0_i64
+  rescue ex
+    LOGGER.warn("video_embeddings.count failed: #{ex.message}")
+    nil
   end
 
-  def count_for_video_ids(video_ids : Array(String)) : Int64
+  def count_for_video_ids(video_ids : Array(String)) : Int64?
     return 0_i64 if video_ids.empty?
 
     PG_DB.query_one(
@@ -50,14 +51,14 @@ module Invidious::Database::VideoEmbeddings
     )
   rescue ex
     LOGGER.warn("video_embeddings.count_for_video_ids failed: #{ex.message}")
-    0_i64
+    nil
   end
 
   # Queue all catalog discoveries, including search/trending videos that never
   # entered channel_videos. Prefer canonical title+author text deterministically.
   # Reference catalog_text only once: a second use makes Postgres write the
   # text of the whole catalog to a temp file on every call.
-  def select_pending(limit : Int32) : Array(PendingEmbedding)
+  def select_pending(limit : Int32, deferred = [] of String) : Array(PendingEmbedding)
     return [] of PendingEmbedding if limit <= 0
     request = <<-SQL
       WITH catalog_text AS (
@@ -78,11 +79,12 @@ module Invidious::Database::VideoEmbeddings
       )
       SELECT t.video_id, t.text FROM texts t
       LEFT JOIN video_embeddings ve USING (video_id)
-      WHERE ve.video_id IS NULL OR ve.text_fingerprint <> ($2 || md5(t.text))
+      WHERE NOT (t.video_id = ANY($3::text[]))
+        AND (ve.video_id IS NULL OR ve.text_fingerprint <> ($2 || md5(t.text)))
       ORDER BY t.priority DESC, t.video_id LIMIT $1
       SQL
     pending = [] of PendingEmbedding
-    PG_DB.query(request, limit, fingerprint_prefix) do |rs|
+    PG_DB.query(request, limit, fingerprint_prefix, deferred) do |rs|
       rs.each { pending << PendingEmbedding.new(rs.read(String), rs.read(String)) }
     end
     pending

@@ -34,7 +34,21 @@ class Invidious::Jobs::NotificationJob < Invidious::Jobs::BaseJob
   def begin
     connections = [] of ::Channel(PQ::Notification)
 
-    PG.connect_listen(pg_url, "notifications") { |event| connections.each(&.send(event)) }
+    PG.connect_listen(pg_url, "notifications") do |event|
+      # Never block PostgreSQL delivery on one slow response. Closing its
+      # bounded queue lets the stream drain and the client reconnect.
+      connections.reject! do |queue|
+        select
+        when queue.send(event)
+          false
+        else
+          queue.close
+          true
+        end
+      rescue ::Channel::ClosedError
+        true
+      end
+    end
 
     # hash of channels to their videos (id+published) that need notifying
     to_notify = Hash(String, Set(VideoNotification)).new(

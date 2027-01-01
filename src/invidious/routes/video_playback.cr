@@ -183,6 +183,7 @@ module Invidious::Routes::VideoPlayback
         response_status = 200
         segment_data = IO::Memory.new
 
+        segment_headers = HTTP::Headers.new
         max_segment_attempts.times do |attempt|
           response_bytes = 0_i64
           segment_data = IO::Memory.new
@@ -190,12 +191,7 @@ module Invidious::Routes::VideoPlayback
           client.get(url, headers) do |resp|
             response_status = resp.status_code
 
-            resp.headers.each do |key, value|
-              if !RESPONSE_HEADERS_BLACKLIST.includes?(key.downcase)
-                env.response.headers[key] = value
-              end
-            end
-
+            segment_headers = resp.headers
             env.response.headers["Access-Control-Allow-Origin"] = "*"
 
             if location = resp.headers["Location"]?
@@ -215,12 +211,17 @@ module Invidious::Routes::VideoPlayback
           sleep 250.milliseconds
         end
 
-        env.response.status_code = response_status
+        env.response.status_code = response_bytes.zero? && response_status < 400 ? 502 : response_status
         if response_bytes > 0
+          segment_headers.each do |key, value|
+            env.response.headers[key] = value unless RESPONSE_HEADERS_BLACKLIST.includes?(key.downcase)
+          end
           segment_data.seek(0)
+          sending = true
           IO.copy(segment_data, env.response)
         end
       rescue
+        env.response.status_code = 502 unless sending || env.response.closed?
       end
     else
       if query_params["title"]? && CONFIG.disabled?("downloads") ||
@@ -228,11 +229,13 @@ module Invidious::Routes::VideoPlayback
         return Errors.error_template(403, "Administrator has disabled this endpoint.")
       end
 
+      delegated = true
       return stream_video(env, client, url, headers, region) do
         make_client(URI.parse(host), region, force_resolve: true)
       end
     end
-    client.close
+  ensure
+    client.try(&.close) unless delegated
   end
 
   def self.stream_video(env, client, url, headers, region, &)

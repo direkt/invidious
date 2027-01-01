@@ -55,22 +55,27 @@ struct Invidious::User
       description = "This is the default description of an imported playlist. Feel Free to change it as you see fit."
       privacy = PlaylistPrivacy::Private
 
-      playlist = Invidious::Playlists::Playlists.create_playlist(title, privacy, user)
-      Invidious::Database::Playlists.update_description(playlist.id, description)
-
-      ids.each do |video_id|
-        begin
-          video = get_video(video_id)
-        rescue
-          next
-        end
-        # Only an error was extracted (e.g. during a YouTube block): nothing to save
-        next if video.error_only?
-
-        Invidious::Playlists::Playlists.add_video(playlist.id, video)
+      videos = ids.compact_map do |id|
+        import_entry(id, refresh: true)
       end
+      PG_DB.transaction { |tx| save_playlist(tx, user, title, description, privacy, videos) }.not_nil!
+    end
 
-      return playlist
+    # Stage only playlist fields, not the full video responses, before writing.
+    private def import_entry(id, refresh)
+      video = get_video(id, refresh) rescue nil
+      return if video.nil? || video.error_only?
+      Invidious::Playlists::Playlists.playlist_entry("", video)
+    end
+
+    private def save_playlist(tx, user, title, description, privacy, videos)
+      playlist = Invidious::Playlists::Playlists.create_playlist(title, privacy, user, tx.connection)
+      Invidious::Database::Playlists.update_description(playlist.id, description, tx.connection)
+      videos.each do |entry|
+        entry.plid = playlist.id
+        Invidious::Database::PlaylistVideos.insert(entry, tx)
+      end
+      playlist
     end
 
     # -------------------
@@ -81,19 +86,17 @@ struct Invidious::User
     def from_invidious(user : User, body : String)
       data = JSON.parse(body)
 
-      if data["subscriptions"]?
-        save_subscriptions(user, data["subscriptions"].as_a.map(&.as_s))
-      end
+      # Resolve external data before taking database locks.
+      channels = data["subscriptions"]?.try { |list| get_batch_channels(list.as_a.map(&.as_s).uniq! - user.subscriptions) }
 
       if data["watch_history"]?
-        user.watched += data["watch_history"].as_a.map do |video_id|
+        watched = user.watched + data["watch_history"].as_a.map do |video_id|
           video_id = video_id.as_s
           # Sanity check for the imported video IDs
           raise InvalidVideoID.new(video_id) unless validate_video_id(video_id)
           video_id
         end
-        user.watched.reverse!.uniq!.reverse!
-        Invidious::Database::Users.update_watch_history(user)
+        watched.reverse!.uniq!.reverse!
       end
 
       if recommendation_history = data["recommendation_history"]?.try &.as_a?
@@ -116,8 +119,6 @@ struct Invidious::User
             region: region,
           )
         end
-
-        Invidious::Database::RecommendationSeeds.replace(user.email, seeds)
       end
 
       if recommendation_feedback = data["recommendation_feedback"]?.try &.as_a?
@@ -148,50 +149,42 @@ struct Invidious::User
         end
         # Last valid choice wins per channel. Video preferences are independent.
         feedback.reverse!.uniq! { |entry| {entry.target_type, entry.target_id, entry.target_type == "channel" ? "" : entry.action} }
-
-        Invidious::Database::RecommendationFeedback.replace(user.email, feedback)
       end
 
-      if data["recommendation_history"]? || data["recommendation_feedback"]?
-        Invidious::Database::RecommendationCaches.delete(user.email)
-      end
+      preferences = data["preferences"]?.try { |value| Preferences.from_json(value.to_json) }
+      playlists = data["playlists"]?.try &.as_a?.try &.compact_map do |item|
+        title = item["title"]?.try &.as_s?.try &.delete("<>")
+        description = item["description"]?.try &.as_s?.try &.delete("\r")
+        privacy = item["privacy"]?.try &.as_s?.try { |raw_pl_privacy_state| PlaylistPrivacy.parse? raw_pl_privacy_state }
 
-      if data["preferences"]?
-        user.preferences = Preferences.from_json(data["preferences"].to_json)
-        Invidious::Database::Users.update_preferences(user)
-      end
+        next if !title
+        next if !description
+        next if !privacy
 
-      if playlists = data["playlists"]?.try &.as_a?
-        playlists.each do |item|
-          title = item["title"]?.try &.as_s?.try &.delete("<>")
-          description = item["description"]?.try &.as_s?.try &.delete("\r")
-          privacy = item["privacy"]?.try &.as_s?.try { |raw_pl_privacy_state| PlaylistPrivacy.parse? raw_pl_privacy_state }
-
-          next if !title
-          next if !description
-          next if !privacy
-
-          videos = item["videos"]?.try &.as_a?
-          check_playlist_length(videos.size) if videos
-          playlist = Invidious::Playlists::Playlists.create_playlist(title, privacy, user)
-          Invidious::Database::Playlists.update_description(playlist.id, description)
-
-          videos.try &.each do |video_id|
-            video_id = video_id.try &.as_s?
-            next if !video_id
-
-            begin
-              video = get_video(video_id, false)
-            rescue
-              next
-            end
-            # Only an error was extracted (e.g. during a YouTube block): nothing to save
-            next if video.error_only?
-
-            Invidious::Playlists::Playlists.add_video(playlist.id, video)
-          end
+        videos = item["videos"]?.try &.as_a?
+        check_playlist_length(videos.size) if videos
+        resolved = (videos || [] of JSON::Any).compact_map do |entry|
+          next unless id = entry.as_s?
+          import_entry(id, refresh: false)
         end
+        {title, description, privacy, resolved}
       end
+
+      staged = user.dup
+      staged.watched = watched if watched
+      staged.preferences = preferences if preferences
+      PG_DB.transaction do |tx|
+        conn = tx.connection
+        Invidious::Database::Users.import_subscriptions(staged, channels, conn) if channels
+        Invidious::Database::Users.update_watch_history(staged, conn) if watched
+        Invidious::Database::RecommendationSeeds.replace(user.email, seeds, tx) if seeds
+        Invidious::Database::RecommendationFeedback.replace(user.email, feedback, tx) if feedback
+        Invidious::Database::RecommendationCaches.delete(user.email, conn) if seeds || feedback
+        Invidious::Database::Users.update_preferences(staged, conn) if preferences
+        playlists.try &.each { |entry| save_playlist(tx, user, *entry) }
+      end
+      user.watched = staged.watched
+      user.preferences = staged.preferences
     end
 
     # -------------------
@@ -329,16 +322,21 @@ struct Invidious::User
               end
 
               DB.open("sqlite3://" + tempfile.path) do |db|
-                user.watched += db.query_all("SELECT url FROM streams", as: String)
+                staged = user.dup
+                staged.watched = user.watched + db.query_all("SELECT url FROM streams", as: String)
                   .map(&.lchop("https://www.youtube.com/watch?v="))
 
-                user.watched.uniq!
-                Invidious::Database::Users.update_watch_history(user)
+                staged.watched.uniq!
 
                 channels = db.query_all("SELECT url FROM subscriptions", as: String)
                   .map(&.lchop("https://www.youtube.com/channel/"))
 
-                save_subscriptions(user, channels)
+                additions = get_batch_channels(channels.uniq - user.subscriptions)
+                PG_DB.transaction do |tx|
+                  Invidious::Database::Users.update_watch_history(staged, tx.connection)
+                  Invidious::Database::Users.import_subscriptions(staged, additions, tx.connection)
+                end
+                user.watched = staged.watched
               end
             end
           ensure

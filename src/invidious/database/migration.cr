@@ -21,7 +21,13 @@ abstract class Invidious::Database::Migration
     # but this is an extra check to make sure a migration doesn't run twice
     return if completed?
 
-    @db.transaction { |txn| apply(txn.connection) }
+    @db.transaction do |txn|
+      conn = txn.connection
+      Migrator.lock(conn)
+      # Another runner may have committed this version since load_versions.
+      next if conn.query_one?("SELECT true FROM #{Migrator::MIGRATIONS_TABLE} WHERE version = $1 LIMIT 1", version, as: Bool)
+      apply(conn)
+    end
     @completed = true
   end
 

@@ -259,8 +259,8 @@ module Invidious::Playlists::Playlists
     title.byte_slice(0, 150).scrub("")
   end
 
-  def add_video(plid : String, video) : {PlaylistVideo, Int32}
-    playlist_video = PlaylistVideo.new({
+  def playlist_entry(plid : String, video) : PlaylistVideo
+    PlaylistVideo.new({
       title:          video.title,
       id:             video.id,
       author:         video.author,
@@ -271,12 +271,15 @@ module Invidious::Playlists::Playlists
       live_now:       video.live_now,
       index:          Random::Secure.rand(0_i64..Int64::MAX),
     })
+  end
 
+  def add_video(plid : String, video) : {PlaylistVideo, Int32}
+    playlist_video = playlist_entry(plid, video)
     position = Invidious::Database::PlaylistVideos.insert(playlist_video)
     {playlist_video, position}
   end
 
-  def create_playlist(title, privacy, user)
+  def create_playlist(title, privacy, user, db = PG_DB)
     plid = "IVPL#{Random::Secure.urlsafe_base64(24)[0, 31]}"
 
     playlist = InvidiousPlaylist.new({
@@ -291,7 +294,7 @@ module Invidious::Playlists::Playlists
       index:       [] of Int64,
     })
 
-    Invidious::Database::Playlists.insert(playlist)
+    Invidious::Database::Playlists.insert(playlist, db)
 
     return playlist
   end

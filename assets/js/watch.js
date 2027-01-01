@@ -8,6 +8,7 @@ if (continue_button) {
 var sponsorBlockSegments = [];
 var sponsorBlockReady = false;
 var sponsorBlockInitialized = false;
+var sponsorBlockRequest = 0;
 var sponsorBlockSkipNotice = document.getElementById('sponsor_block_skip_notice');
 var sponsorBlockSkipNoticeTimeout = null;
 
@@ -74,7 +75,7 @@ function continue_autoplay(event) {
 }
 
 function setupSponsorBlock(forceRefresh) {
-    if (!has_player || sponsorBlockInitialized) {
+    if (!has_player || (sponsorBlockInitialized && !forceRefresh)) {
         return;
     }
 
@@ -84,13 +85,19 @@ function setupSponsorBlock(forceRefresh) {
         return;
     }
 
+    var request = ++sponsorBlockRequest;
+    function failed() {
+        if (request === sponsorBlockRequest) sponsorBlockInitialized = false;
+    }
+
     var url = '/api/v1/sponsors/' + video_data.id + (forceRefresh ? '?refresh=1' : '');
     helpers.xhr('GET', url, {retries: 3, entity_name: 'sponsor segments'}, {
+        onNon200: failed,
+        onTotalFail: failed,
         on200: function (response) {
-            var segments = Array.isArray(response) ? response : response.segments;
-            if (!Array.isArray(segments)) {
-                return;
-            }
+            if (request !== sponsorBlockRequest) return;
+            var segments = Array.isArray(response) ? response : response && response.segments;
+            if (!Array.isArray(segments)) return failed();
 
             sponsorBlockSegments = [];
             var allowedCategories = Array.isArray(video_data.sponsor_block_categories)

@@ -14,7 +14,7 @@ module Invidious::Database::VideoEmbeddings
   class_property job_spec_queue = 0
   class_property job_spec_scans = 0
 
-  def self.select_pending(limit : Int32) : Array(PendingEmbedding)
+  def self.select_pending(limit : Int32, deferred = [] of String) : Array(PendingEmbedding)
     self.job_spec_scans += 1
     Array.new({limit, job_spec_queue}.min) { |i| PendingEmbedding.new("video-#{i}", "text") }
   end
@@ -39,6 +39,7 @@ class Invidious::Jobs::EmbedVideosJob
   end
 
   property spec_embedder_down = false
+  property spec_reject_batch = false
   getter spec_waited = Time::Span.zero
 
   def sleep(interval : Time::Span)
@@ -48,6 +49,9 @@ class Invidious::Jobs::EmbedVideosJob
 
   private def request_embeddings(texts : Array(String)) : Array(Array(Float32))
     raise "embedder down" if @spec_embedder_down
+    if @spec_reject_batch && texts.size > 1
+      return parse_embeddings({model: CONFIG.embedder_model, dim: 384, embeddings: [[1.0]]}.to_json)
+    end
     texts.map { [1_f32] }
   end
 end
@@ -78,6 +82,16 @@ Spectator.describe Invidious::Jobs::EmbedVideosJob do
     expect { job.parse_test_response(response.merge({model: "other"}).to_json) }.to raise_error(Exception, /unexpected embedding model/)
     expect { job.parse_test_response(response.merge({dim: 128}).to_json) }.to raise_error(Exception, /unexpected embedding dimension/)
     expect { job.parse_test_response(response.merge({embeddings: [[1.0]]}).to_json) }.to raise_error(Exception, /invalid embedding length/)
+  end
+
+  it "isolates rejected batches instead of retrying the same head indefinitely" do
+    db = Invidious::Database::VideoEmbeddings
+    db.job_spec_queue = 2
+    CONFIG.embedder_batch_size = 2
+    job = Invidious::Jobs::EmbedVideosJob.new
+    job.spec_reject_batch = true
+    expect { job.begin }.to raise_error(EmbedJobSpecDone)
+    expect(db.job_spec_queue).to eq(0)
   end
 
   it "stores the same MD5 fingerprint as the database pending query" do

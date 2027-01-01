@@ -63,17 +63,20 @@ module Invidious::Database::SubscriptionGroups
   end
 
   def save_must_watch(user : Invidious::User, channels : Array(String))
-    selected = channels & user.subscriptions
-    return delete(user.email, MUST_WATCH) if selected.empty?
-
-    PG_DB.exec(
-      <<-SQL,
-        INSERT INTO subscription_groups (email, name, channels)
-        VALUES ($1, $2, $3)
-        ON CONFLICT (email, name) DO UPDATE SET channels = EXCLUDED.channels
-        SQL
-      user.email, MUST_WATCH, selected
-    )
+    PG_DB.transaction do |tx|
+      conn = tx.connection
+      current = conn.query_one("SELECT subscriptions FROM users WHERE email = $1 FOR UPDATE", user.email, as: Array(String))
+      selected = channels & current
+      if selected.empty?
+        conn.exec("DELETE FROM subscription_groups WHERE email = $1 AND name = $2", user.email, MUST_WATCH)
+      else
+        conn.exec(<<-SQL, user.email, MUST_WATCH, selected)
+          INSERT INTO subscription_groups (email, name, channels)
+          VALUES ($1, $2, $3)
+          ON CONFLICT (email, name) DO UPDATE SET channels = EXCLUDED.channels
+          SQL
+      end
+    end
   end
 
   def create(email : String, name : String)
@@ -95,14 +98,17 @@ module Invidious::Database::SubscriptionGroups
   end
 
   def add_channel(email : String, name : String, ucid : String)
-    PG_DB.exec(
-      <<-SQL,
+    PG_DB.transaction do |tx|
+      conn = tx.connection
+      if name == MUST_WATCH
+        next unless conn.query_one?("SELECT true FROM users WHERE email=$1 AND $2=ANY(subscriptions) FOR UPDATE", email, ucid, as: Bool)
+      end
+      conn.exec(<<-SQL, email, name, ucid)
         UPDATE subscription_groups
         SET channels = array(SELECT DISTINCT unnest(channels || ARRAY[$3]))
         WHERE email = $1 AND name = $2
         SQL
-      email, name, ucid
-    )
+    end
   end
 
   def remove_channel(email : String, name : String, ucid : String)

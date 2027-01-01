@@ -7,7 +7,7 @@ module Invidious::Database::Users
   #  Insert / delete
   # -------------------
 
-  def insert(user : User, update_on_conflict : Bool = false)
+  def insert(user : User, update_on_conflict : Bool = false, db = PG_DB)
     user_array = user.to_a
     user_array[4] = user_array[4].to_json # User preferences
 
@@ -23,10 +23,10 @@ module Invidious::Database::Users
         SQL
     end
 
-    PG_DB.exec(request, args: user_array)
+    db.exec(request, args: user_array)
   end
 
-  def delete(user : User)
+  def delete(user : User, db = PG_DB)
     request = <<-SQL
       WITH removed_groups AS (DELETE FROM subscription_groups WHERE email = $1),
       owned AS (SELECT id FROM playlists WHERE author = $1 AND id LIKE 'IV%'),
@@ -36,21 +36,21 @@ module Invidious::Database::Users
       WHERE email = $1
       SQL
 
-    PG_DB.exec(request, user.email)
+    db.exec(request, user.email)
   end
 
   # -------------------
   #  Update (history)
   # -------------------
 
-  def update_watch_history(user : User)
+  def update_watch_history(user : User, db = PG_DB)
     request = <<-SQL
       UPDATE users
       SET watched = $1
       WHERE email = $2
       SQL
 
-    PG_DB.exec(request, user.watched, user.email)
+    db.exec(request, user.watched, user.email)
   end
 
   def mark_watched(user : User, vid : String)
@@ -87,7 +87,7 @@ module Invidious::Database::Users
   #  Update (channels)
   # -------------------
 
-  def import_subscriptions(user : User, channels : Array(String))
+  def import_subscriptions(user : User, channels : Array(String), db = PG_DB)
     return if channels.empty?
 
     # Merge with current membership, including changes made during channel lookup.
@@ -101,7 +101,7 @@ module Invidious::Database::Users
       WHERE email = $2
       SQL
 
-    PG_DB.exec(request, channels, user.email)
+    db.exec(request, channels, user.email)
   end
 
   def subscribe_channel(user : User, ucid : String)
@@ -109,7 +109,7 @@ module Invidious::Database::Users
       UPDATE users
       SET feed_needs_update = true,
           subscriptions = array_append(subscriptions,$1)
-      WHERE email = $2
+      WHERE email = $2 AND NOT ($1 = ANY(subscriptions))
       SQL
 
     PG_DB.exec(request, ucid, user.email)
@@ -183,14 +183,14 @@ module Invidious::Database::Users
     PG_DB.exec(request, channel_id)
   end
 
-  def update_preferences(user : User)
+  def update_preferences(user : User, db = PG_DB)
     request = <<-SQL
       UPDATE users
       SET preferences = $1
       WHERE email = $2
       SQL
 
-    PG_DB.exec(request, user.preferences.to_json, user.email)
+    db.exec(request, user.preferences.to_json, user.email)
   end
 
   def update_password(user : User, pass : String)

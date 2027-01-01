@@ -15,7 +15,7 @@
         <section class="diagnostics-stat"><span><%= I18n.translate(locale, "recommendation_cache_items") %></span><strong><%= cached_items.size %></strong></section>
         <section class="diagnostics-stat"><span><%= I18n.translate(locale, "recommendation_watch_seeds") %></span><strong><%= diagnostics.seeds.size %></strong></section>
         <section class="diagnostics-stat"><span><%= I18n.translate(locale, "recommendation_feedback_entries") %></span><strong><%= diagnostics.feedback.size %></strong></section>
-        <section class="diagnostics-stat"><span><%= I18n.translate(locale, "recommendation_embedded_seeds") %></span><strong><%= diagnostics.embedded_seed_count %> / <%= diagnostics.seeds.size %></strong></section>
+        <section class="diagnostics-stat"><span><%= I18n.translate(locale, "recommendation_embedded_seeds") %></span><strong><%= diagnostics.embedded_seed_count || "—" %> / <%= diagnostics.seeds.size %></strong></section>
     </div>
 
     <div class="diagnostics-grid">
@@ -51,7 +51,7 @@
         <section class="diagnostics-panel">
             <h2><%= I18n.translate(locale, "recommendation_learning_data") %></h2>
             <dl class="diagnostics-list">
-                <dt><%= I18n.translate(locale, "recommendation_total_embeddings") %></dt><dd><%= diagnostics.total_embedding_count %></dd>
+                <dt><%= I18n.translate(locale, "recommendation_total_embeddings") %></dt><dd><%= diagnostics.total_embedding_count || "—" %></dd>
                 <dt><%= I18n.translate(locale, "recommendation_watch_seeds") %></dt><dd><%= diagnostics.seeds.size %> / <%= Invidious::Database::RecommendationSeeds::MAX_SEEDS %></dd>
             </dl>
             <% unless CONFIG.semantic_recommendations_enabled %><p class="diagnostics-note"><%= I18n.translate(locale, "recommendation_semantic_disabled") %></p><% end %>

@@ -332,11 +332,11 @@ module Invidious::Database::RecommendationSeeds
     PG_DB.query_all(request, email, limit, as: String)
   end
 
-  def replace(email : String, seeds : Array(Invidious::Recommendations::Seed))
+  def replace(email : String, seeds : Array(Invidious::Recommendations::Seed), db = PG_DB)
     # Keep the newest watch for duplicate IDs, and never clear existing history
     # unless the entire replacement can be committed.
     seeds = seeds.sort_by(&.watched_at_unix).reverse!.uniq!(&.video_id).first(MAX_SEEDS)
-    PG_DB.transaction do |txn|
+    db.transaction do |txn|
       conn = txn.connection
       conn.exec("DELETE FROM recommendation_seeds WHERE email = $1", email)
       seeds.each do |seed|
@@ -350,8 +350,8 @@ module Invidious::Database::RecommendationSeeds
     end
   end
 
-  def clear(email : String)
-    PG_DB.exec("DELETE FROM recommendation_seeds WHERE email = $1", email)
+  def clear(email : String, db = PG_DB)
+    db.exec("DELETE FROM recommendation_seeds WHERE email = $1", email)
   end
 
   def prune_orphans
@@ -406,17 +406,27 @@ module Invidious::Database::RecommendationFeedback
     PG_DB.query_one("SELECT EXISTS(SELECT 1 FROM recommendation_feedback WHERE email = $1 AND action = 'ignore' AND target_type = 'video' AND target_id = $2)", email, video_id, as: Bool)
   end
 
+  # An empty preference set has no row to lock. Imports and individual
+  # replacements must serialize even when this is the first choice.
+  private def lock_choices(conn, email)
+    conn.exec("SELECT pg_advisory_xact_lock(hashtext('channel_preferences'), hashtext($1))", email)
+  end
+
   def set_channel_preference(email : String, ucid : String, action : String)
     raise "Unsupported channel preference" unless {"boost", "demote", "block"}.includes?(action)
     PG_DB.transaction do |txn|
       conn = txn.connection
+      lock_choices(conn, email)
       conn.exec("DELETE FROM recommendation_feedback WHERE email = $1 AND target_type = 'channel' AND target_id = $2", email, ucid)
       upsert(email, action, "channel", ucid, conn)
     end
   end
 
   def clear_channel_preference(email : String, ucid : String)
-    PG_DB.exec("DELETE FROM recommendation_feedback WHERE email = $1 AND target_type = 'channel' AND target_id = $2", email, ucid)
+    PG_DB.transaction do |tx|
+      lock_choices(tx.connection, email)
+      tx.connection.exec("DELETE FROM recommendation_feedback WHERE email = $1 AND target_type = 'channel' AND target_id = $2", email, ucid)
+    end
   end
 
   def select(email : String) : Array(Invidious::Database::RecommendationFeedbackRecord)
@@ -429,9 +439,10 @@ module Invidious::Database::RecommendationFeedback
     PG_DB.query_all(request, email, as: Invidious::Database::RecommendationFeedbackRecord)
   end
 
-  def replace(email : String, feedback : Array(Invidious::Recommendations::Feedback))
-    PG_DB.transaction do |txn|
+  def replace(email : String, feedback : Array(Invidious::Recommendations::Feedback), db = PG_DB)
+    db.transaction do |txn|
       conn = txn.connection
+      lock_choices(conn, email)
       conn.exec("DELETE FROM recommendation_feedback WHERE email = $1", email)
       feedback.each do |entry|
         upsert(email, entry.action, entry.target_type, entry.target_id, conn, entry.updated)
@@ -439,8 +450,8 @@ module Invidious::Database::RecommendationFeedback
     end
   end
 
-  def clear(email : String)
-    PG_DB.exec("DELETE FROM recommendation_feedback WHERE email = $1", email)
+  def clear(email : String, db = PG_DB)
+    db.exec("DELETE FROM recommendation_feedback WHERE email = $1", email)
   end
 
   def prune_orphans
@@ -537,18 +548,18 @@ module Invidious::Database::RecommendationCaches
     generation
   end
 
-  def delete(email : String)
-    PG_DB.exec("DELETE FROM recommendation_feeds WHERE email = $1", email)
+  def delete(email : String, db = PG_DB)
+    db.exec("DELETE FROM recommendation_feeds WHERE email = $1", email)
   end
 
-  def forget_generations(email : String)
-    PG_DB.exec("DELETE FROM recommendation_feed_generations WHERE email = $1", email)
+  def forget_generations(email : String, db = PG_DB)
+    db.exec("DELETE FROM recommendation_feed_generations WHERE email = $1", email)
   end
 
-  def clear(email : String)
-    delete(email)
-    forget_generations(email)
-    PG_DB.exec("DELETE FROM recommendation_impressions WHERE email = $1", email)
+  def clear(email : String, db = PG_DB)
+    delete(email, db)
+    forget_generations(email, db)
+    db.exec("DELETE FROM recommendation_impressions WHERE email = $1", email)
   end
 
   def prune_stale(max_age : Time::Span = 30.days)

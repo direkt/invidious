@@ -128,13 +128,16 @@ module Invidious::Database::RecommendationCandidates
 
   def repair_metadata(limit = 4)
     ids = PG_DB.query_all(<<-SQL, limit, as: String)
-      SELECT video_id FROM recommendation_candidates rc
-      WHERE quality < 7 AND next_hydration <= now()
-      ORDER BY hydration_priority DESC, updated DESC, video_id LIMIT $1
+      WITH due AS (
+        SELECT video_id FROM recommendation_candidates
+        WHERE quality < 7 AND next_hydration <= now()
+        ORDER BY hydration_priority DESC, updated DESC, video_id LIMIT $1
+        FOR UPDATE SKIP LOCKED
+      )
+      UPDATE recommendation_candidates rc SET next_hydration = now() + interval '1 day'
+      FROM due WHERE rc.video_id = due.video_id RETURNING rc.video_id
       SQL
     ids.each do |video_id|
-      # Claim the row first so a crash mid-fetch can't make it retry every cycle.
-      PG_DB.exec("UPDATE recommendation_candidates SET next_hydration = now() + interval '1 day' WHERE video_id = $1", video_id)
       begin
         video = get_playable_video(video_id)
         item = Invidious::Recommendations::Video.new(

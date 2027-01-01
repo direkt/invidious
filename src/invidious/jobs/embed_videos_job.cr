@@ -10,6 +10,11 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
   IDLE_SLEEP_SECONDS  = 600
   ERROR_SLEEP_SECONDS = 120
 
+  private class RejectedBatch < Exception
+  end
+
+  @deferred = {} of String => Time
+
   def begin
     loop do
       cycle_started = Time.utc
@@ -18,33 +23,29 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
       embedder_errors = 0
       queue_empty = false
       cycle_target = CONFIG.embedder_job_batch_limit.clamp(1, 10_000)
-      batch_size = CONFIG.embedder_batch_size.clamp(1, 256)
+      batch_size = CONFIG.embedder_batch_size.clamp(1, 64)
+      @deferred.reject! { |_, deadline| deadline <= Time.utc }
 
       begin
         while total_embedded + total_skipped < cycle_target
           remaining = cycle_target - total_embedded - total_skipped
           take = {remaining, batch_size}.min
-          pending = Invidious::Database::VideoEmbeddings.select_pending(take)
+          pending = Invidious::Database::VideoEmbeddings.select_pending(take, @deferred.keys)
           queue_empty = pending.size < take
           break if pending.empty?
 
           begin
-            embeddings = request_embeddings(pending.map(&.text))
+            embeddings = fetch_batch(pending.map(&.text))
           rescue ex
             embedder_errors += 1
             LOGGER.warn("EmbedVideosJob: embedder call failed: #{ex.message}")
             break
           end
 
-          if embeddings.size != pending.size
-            LOGGER.warn("EmbedVideosJob: embedder returned #{embeddings.size} vectors for #{pending.size} inputs, aborting batch")
-            total_skipped += pending.size
-            break
-          end
-
           pending.each_with_index do |entry, index|
             vector = embeddings[index]
             if vector.empty?
+              @deferred[entry.video_id] = Time.utc + 1.hour
               total_skipped += 1
               next
             end
@@ -53,6 +54,7 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
               Invidious::Database::VideoEmbeddings.upsert(entry.video_id, fingerprint, vector)
               total_embedded += 1
             rescue ex
+              @deferred[entry.video_id] = Time.utc + 1.hour
               LOGGER.warn("EmbedVideosJob: upsert failed for #{entry.video_id}: #{ex.message}")
               total_skipped += 1
             end
@@ -65,7 +67,7 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
       end
 
       if total_embedded > 0 || embedder_errors > 0
-        total_count = Invidious::Database::VideoEmbeddings.count
+        total_count = Invidious::Database::VideoEmbeddings.count || "unavailable"
         elapsed = (Time.utc - cycle_started).total_seconds.round(1)
         LOGGER.info("EmbedVideosJob: embedded=#{total_embedded} skipped=#{total_skipped} errors=#{embedder_errors} total_stored=#{total_count} elapsed=#{elapsed}s")
       end
@@ -79,6 +81,21 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
                       end
       sleep sleep_seconds.seconds
     end
+  end
+
+  # Only split input-specific failures. Network or model errors still back
+  # off the entire worker instead of multiplying calls to an unhealthy service.
+  private def fetch_batch(texts : Array(String)) : Array(Array(Float32))
+    rows = request_embeddings(texts)
+    raise RejectedBatch.new("wrong number of vectors") if rows.size != texts.size
+    rows
+  rescue ex : RejectedBatch
+    if texts.size == 1
+      LOGGER.warn("EmbedVideosJob: deferring rejected input: #{ex.message}")
+      return [[] of Float32]
+    end
+    middle = texts.size // 2
+    fetch_batch(texts[0, middle]) + fetch_batch(texts[middle..])
   end
 
   private def request_embeddings(texts : Array(String)) : Array(Array(Float32))
@@ -103,6 +120,9 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
       client.close
     end
 
+    if {400, 413, 422}.includes?(response.status_code)
+      raise RejectedBatch.new("embedder returned #{response.status_code}")
+    end
     unless response.status_code == 200
       raise "embedder returned #{response.status_code}: #{response.body[0, 200]}"
     end
@@ -118,7 +138,7 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
     raise "embedder response missing 'embeddings'" unless embeddings_any
 
     embeddings_any.as_a.map do |row|
-      raise "invalid embedding length" unless row.as_a.size == 384
+      raise RejectedBatch.new("invalid embedding length") unless row.as_a?.try(&.size) == 384
       row.as_a.map(&.as_f.to_f32)
     end
   end

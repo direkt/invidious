@@ -77,6 +77,14 @@ module Invidious::Helpers
     output.flush
   end
 
+  private def notification_clock
+    {% if Time.class.has_method?(:instant) %}
+      Time.instant
+    {% else %}
+      Time.monotonic
+    {% end %}
+  end
+
   def create_notification_stream(env, topics, connection_channel)
     connection = ::Channel(PQ::Notification).new(8)
     connection_channel.send({true, connection})
@@ -86,60 +94,51 @@ module Invidious::Helpers
     since = env.params.query["since"]?.try &.to_i?
     id = 0
 
-    if topics.includes? "debug"
-      spawn do
-        begin
-          loop do
-            time_span = [0, 0, 0, 0]
-            time_span[rand(4)] = rand(30) + 5
-            published = Time.utc - Time::Span.new(days: time_span[0], hours: time_span[1], minutes: time_span[2], seconds: time_span[3])
-            video_id = TEST_IDS[rand(TEST_IDS.size)]
-
-            video = get_video(video_id)
-            video.published = published
-            response = JSON.parse(video.to_json(locale, nil))
-
-            write_notification(env.response, id, response)
+    # One writer owns replay, live events, debug output and heartbeats.
+    begin
+      if since
+        since_unix = Time.unix(since)
+        topics.each do |topic|
+          next unless topic.match(/UC[A-Za-z0-9_-]{22}/)
+          Invidious::Database::ChannelVideos.select_notfications(topic, since_unix).each do |video|
+            write_notification(env.response, id, JSON.parse(video.to_json(locale)))
             id += 1
-
-            sleep 1.minute
-            Fiber.yield
-          end
-        rescue
-        end
-      end
-    end
-
-    spawn do
-      begin
-        if since
-          since_unix = Time.unix(since.not_nil!)
-
-          topics.try &.each do |topic|
-            case topic
-            when .match(/UC[A-Za-z0-9_-]{22}/)
-              Invidious::Database::ChannelVideos.select_notfications(topic, since_unix).each do |video|
-                response = JSON.parse(video.to_json(locale))
-
-                write_notification(env.response, id, response)
-                id += 1
-              end
-            end
           end
         end
       end
-    end
 
-    spawn do
-      begin
-        loop do
-          event = connection.receive
+      heartbeat = notification_clock
+      debug_at = notification_clock if topics.includes?("debug")
+      loop do
+        now = notification_clock
+        if now >= heartbeat
+          env.response.puts ":keepalive #{Time.utc.to_unix}"
+          env.response.puts
+          env.response.flush
+          heartbeat = now + (20 + rand(11)).seconds
+        end
 
+        if debug_at && now >= debug_at
+          debug_at = now + 1.minute
+          begin
+            video = get_video(TEST_IDS.sample)
+            video.published = Time.utc - {1.second, 1.minute, 1.hour, 1.day}.sample * (rand(30) + 5)
+            response = JSON.parse(video.to_json(locale, nil))
+          rescue ex
+            LOGGER.warn("Skipping debug notification: #{ex.message}")
+            next
+          end
+        else
+          deadline = debug_at ? {heartbeat, debug_at}.min : heartbeat
+          select
+          when event = connection.receive?
+            break unless event
+          when timeout(deadline - now)
+            next
+          end
           begin
             notification = JSON.parse(event.payload)
-            topic = notification["topic"].as_s
-            next unless topics.try &.includes? topic
-
+            next unless topics.includes?(notification["topic"].as_s)
             video = get_video(notification["videoId"].as_s)
             next if video.error_only?
             video.published = Time.unix(notification["published"].as_i64)
@@ -148,26 +147,12 @@ module Invidious::Helpers
             LOGGER.warn("Skipping notification: #{ex.message}")
             next
           end
-
-          # A failed response write still terminates the connection.
-          write_notification(env.response, id, response)
-          id += 1
         end
-      rescue
-      ensure
-        connection_channel.send({false, connection})
+        write_notification(env.response, id, response)
+        id += 1
       end
-    end
-
-    begin
-      # Send heartbeat
-      loop do
-        env.response.puts ":keepalive #{Time.utc.to_unix}"
-        env.response.puts
-        env.response.flush
-        sleep (20 + rand(11)).seconds
-      end
-    rescue
+    rescue ex : IO::Error
+      # Client disconnected.
     ensure
       connection_channel.send({false, connection})
     end
