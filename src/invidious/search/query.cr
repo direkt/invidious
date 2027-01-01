@@ -99,7 +99,7 @@ module Invidious::Search
           if !@channel.empty?
             # Switch to channel search mode (filters will be ignored)
             @type = Type::Channel
-          elsif subs
+          elsif subs || params["subscriptions"]? == "true"
             @type = Type::Subscriptions
           end
         end
@@ -137,7 +137,9 @@ module Invidious::Search
     def to_http_params : HTTP::Params
       params = @filters.to_iv_params
 
-      params["q"] = @query
+      params["q"] = @inhibit_ssf ? "\\#{@query}" : @query
+      params["subscriptions"] = "true" if @type.subscriptions?
+      @region.try { |region| params["region"] = region }
       params["channel"] = @channel if !@channel.empty?
 
       return params

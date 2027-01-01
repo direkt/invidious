@@ -34,6 +34,12 @@ class Invidious::Jobs::StatisticsRefreshJob < Invidious::Jobs::BaseJob
     load_initial_stats
 
     loop do
+      # Admin preferences can change while the process is running.
+      unless CONFIG.statistics_enabled
+        sleep 5.seconds
+        next
+      end
+
       refresh_stats
       sleep 10.minute
       Fiber.yield

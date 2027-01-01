@@ -99,6 +99,9 @@ def get_video(id : String, region = nil)
     metadata = {title: "Example", relatedVideos: related, captions: {playerCaptionsTracklistRenderer: {captionTracks: tracks}}}
     return Video.new({id: id, info: JSON.parse(metadata.to_json).as_h, updated: Time.utc})
   end
+  if id == "pre12345678"
+    return Video.new({id: id, info: JSON.parse(%({"title":"Waiting","reason":"Premieres tomorrow"})).as_h, updated: Time.utc})
+  end
   raise "Unexpected video request" unless {"web12345678", "api12345678"}.includes?(id)
   info = JSON.parse(%({"title":"Example","author":"Author","ucid":"UCtest","lengthSeconds":123})).as_h
   Video.new({id: id, info: info, updated: Time.utc})
@@ -199,6 +202,9 @@ module Invidious::Routes::API::V1::Videos
     end
 
     def get(path : String)
+      if path.ends_with?("Aabcdefghij.xml")
+        return HTTP::Client::Response.new(200, %(<document><annotations><annotation type="text"/></annotations></document>))
+      end
       HTTP::Client::Response.new(404)
     end
   end
@@ -388,6 +394,94 @@ Spectator.describe "Route regressions" do
     PG_DB.exec("DROP SCHEMA public CASCADE")
     PG_DB.exec("CREATE SCHEMA public")
     Invidious::Database::Migrator.new(PG_DB).migrate
+  end
+
+  it "reports live registration settings between statistics refreshes" do
+    flags = {CONFIG.statistics_enabled, CONFIG.registration_enabled}
+    begin
+      CONFIG.statistics_enabled = true
+      [false, true].each do |enabled|
+        CONFIG.registration_enabled = enabled
+        stats = JSON.parse(IV::Routes::API::V1::Misc.stats(route_env("/api/v1/stats")))
+        expect(stats["openRegistrations"].as_bool).to eq(enabled)
+      end
+    ensure
+      CONFIG.statistics_enabled, CONFIG.registration_enabled = flags
+    end
+  end
+
+  it "reports failed seed writes but acknowledges durable watches when snapshots fail" do
+    user = route_user("seed@example.test")
+    user.preferences = Preferences.from_json(%({"use_watch_history_for_recommendations":true}))
+    IV::Database::Users.insert(user)
+    {"recommendation_seeds" => 503, "video_recommendations" => 200}.each do |table, status|
+      column = table == "recommendation_seeds" ? "video_id" : "source_video_id"
+      PG_DB.exec("ALTER TABLE #{table} ADD CONSTRAINT reject_watch CHECK (#{column} <> 'api12345678') NOT VALID")
+      begin
+        env = route_env("/recommendation_ajax?action=record_watch&redirect=false&id=api12345678", user, "POST")
+        env.params.body["csrf_token"] = IV::Helpers::Tokens.generate_response("test-session", {":recommendation_ajax"}, HMAC_KEY)
+        env.params.body["watched_seconds"] = "60"
+        IV::Routes::Recommendations.update_feedback(env)
+        expect(env.response.status_code).to eq(status)
+        expect(IV::Database::RecommendationSeeds.select_recent(user.email).size).to eq(status == 200 ? 1 : 0)
+      ensure
+        PG_DB.exec("ALTER TABLE #{table} DROP CONSTRAINT reject_watch")
+      end
+    end
+  end
+
+  it "honors independent history and recommendation preferences for manual watches" do
+    [false, true].each do |history|
+      [false, true].each do |seeds|
+        user = route_user("manual-#{history}-#{seeds}@example.test")
+        user.watched = ["old12345678"]
+        user.preferences = Preferences.from_json(%({"watch_history":#{history},"use_watch_history_for_recommendations":#{seeds}}))
+        IV::Database::Users.insert(user)
+        {"mark_watched" => "web12345678", "mark_unwatched" => "old12345678"}.each do |action, id|
+          env = route_env("/watch_ajax?action=#{action}&redirect=false&id=#{id}", user, "POST")
+          env.params.body["csrf_token"] = IV::Helpers::Tokens.generate_response("test-session", {":watch_ajax"}, HMAC_KEY)
+          IV::Routes::Watch.mark_watched(env)
+          expect(env.response.status_code).to eq(history || (seeds && action == "mark_watched") ? 200 : 409)
+        end
+        watched = IV::Database::Users.select(email: user.email).not_nil!.watched
+        expect(watched.includes?("web12345678")).to eq(history)
+        expect(watched.includes?("old12345678")).to eq(!history)
+        expect(IV::Database::RecommendationSeeds.select_recent(user.email).size).to eq(seeds ? 1 : 0)
+      end
+    end
+  end
+
+  it "keeps notifications and history intact on failed raw delivery and waiting pages" do
+    {"web12345678" => "quality=medium&raw=1", "pre12345678" => "quality=sabr"}.each do |id, query|
+      [false, true].each do |embed|
+        user = route_user("raw-#{id}-#{embed}@example.test")
+        user.preferences = Preferences.from_json(%({"watch_history":true}))
+        user.notifications = [id]
+        IV::Database::Users.insert(user)
+        env = route_env(embed ? "/embed/#{id}?#{query}" : "/watch?v=#{id}&#{query}", user)
+        env.params.url["id"] = id
+        env.set("csrf_token", "test")
+        embed ? IV::Routes::Embed.show(env) : IV::Routes::Watch.handle(env)
+        expect(env.response.status_code).to eq(id.starts_with?("web") ? 404 : 200)
+        stored = IV::Database::Users.select(email: user.email).not_nil!
+        expect(stored.notifications).to eq([id])
+        expect(stored.watched).not_to contain(id)
+      end
+    end
+  end
+
+  it "uses the archive alias only for fetching leading-hyphen annotations" do
+    previous = CONFIG.cache_annotations
+    begin
+      CONFIG.cache_annotations = true
+      env = route_env("/api/v1/annotations/-abcdefghij")
+      env.params.url["id"] = "-abcdefghij"
+      IV::Routes::API::V1::Videos.annotations(env)
+      expect(IV::Database::Annotations.select("-abcdefghij")).not_to be_nil
+      expect(IV::Database::Annotations.select("Aabcdefghij")).to be_nil
+    ensure
+      CONFIG.cache_annotations = previous
+    end
   end
 
   it "persists web and API additions with the same playlist ordering and API location" do

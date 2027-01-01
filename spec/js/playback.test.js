@@ -491,3 +491,72 @@ test('leaving a feed closes notifications and ignores callbacks from previous vi
     assert.equal(storage.stream, undefined);
     assert.equal(timers.length, 0);
 });
+
+for (const failure of ['onNon200', 'onTotalFail', 'eof']) {
+    test('notification owner reconnects once after ' + failure, () => {
+        const {context, elements, listener, requests} = page({});
+        elements.notification_data = {textContent: '{}'};
+        const timers = [];
+        context.setTimeout = fn => timers.push(fn);
+        let stream;
+        context.SSE = class {
+            constructor() { this.CLOSED = 2; stream = this; }
+            addEventListener(name, fn) { this[name] = fn; }
+            stream() {}
+            close() {}
+        };
+        vm.runInNewContext(script('notifications.js'), context);
+        listener.load();
+        timers.shift()();
+        const callbacks = requests[0][3];
+        if (failure === 'eof') {
+            callbacks.on200([]);
+            stream.readystatechange?.({readyState: stream.CLOSED});
+        } else {
+            callbacks[failure]?.({});
+        }
+        assert.equal(timers.length, 1);
+        if (stream) stream.error();
+        timers.shift()();
+        assert.equal(timers.length, 0);
+        assert.equal(requests.length, 2);
+        listener.pagehide();
+        requests[1][3].onTotalFail();
+        assert.equal(timers.length, 0);
+    });
+}
+
+for (const action of ['add_playlist_item', 'remove_playlist_item', 'mark_watched', 'mark_unwatched']) {
+    test(action + ' restores the row and count after transport failures', () => {
+        for (const failure of ['onError', 'onTimeout', 'onNon200']) {
+            const {context, elements, requests} = page({});
+            const widget = action.startsWith('mark') ? 'watched' : 'playlist';
+            elements[widget + '_data'] = {textContent: '{}'};
+            elements.count = {textContent: 2};
+            vm.runInNewContext(script(widget + '_widget.js'), context);
+            const tile = {style: {}};
+            let target = tile;
+            for (let i = 0; i < 5; i++) target = {parentNode: target};
+            target.getAttribute = () => 'video';
+            context[action](target);
+            assert.equal(tile.style.display, 'none');
+            requests[0][3][failure]?.({});
+            assert.equal(tile.style.display, '');
+            assert.equal(elements.count.textContent, 2);
+        }
+    });
+}
+
+test('playlist stops spinning after exhausted retries', () => {
+    const {context, elements, requests} = page({});
+    context.video_data = {preferences: {}, params: {}};
+    context.spinnerHTMLwithHR = 'loading';
+    elements.playlist = {};
+    elements.continue = {style: {display: 'none'}};
+    vm.runInNewContext(script('watch.js'), context);
+    context.get_playlist('PLtest');
+    assert.equal(elements.playlist.innerHTML, 'loading');
+    requests[0][3].onTotalFail?.();
+    assert.equal(elements.playlist.innerHTML, '');
+    assert.equal(elements.continue.style.display, '');
+});

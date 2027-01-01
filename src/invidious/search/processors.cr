@@ -43,11 +43,13 @@ module Invidious::Search::Processors
   # Search inside of user subscriptions
   def subscriptions(query : Query, user : Invidious::User) : Array(ChannelVideo)
     videos = PG_DB.query_all(<<-SQL,
-      SELECT * FROM #{Invidious::User::Users.subscription_videos_sql(user)}
+      SELECT * FROM #{Invidious::User::Users.subscription_videos_sql}
       WHERE (to_tsvector(title) || to_tsvector(author)) @@ plainto_tsquery($2)
+        AND ucid = ANY($4)
+      ORDER BY published DESC, id DESC
       LIMIT 20 OFFSET $3
       SQL
-      user.preferences.shorts_threshold, query.text, (query.page - 1) * 20,
+      user.preferences.shorts_threshold, query.text, pagination_offset(query.page, 20), user.subscriptions,
       as: ChannelVideo
     )
 

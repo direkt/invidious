@@ -218,7 +218,9 @@ module Invidious::Recommendations
     property target_type : String
     property target_id : String
 
-    def initialize(@action : String, @target_type : String, @target_id : String)
+    getter updated : Time
+
+    def initialize(@action : String, @target_type : String, @target_id : String, @updated = Time.utc)
     end
   end
 end
@@ -307,16 +309,16 @@ module Invidious::Database::RecommendationSeeds
     prune(email)
   end
 
-  def select_recent(email : String, limit : Int32 = 48) : Array(Invidious::Database::RecommendationSeedRecord)
+  def select_recent(email : String, limit : Int32 = 48, *, include_ignored = false) : Array(Invidious::Database::RecommendationSeedRecord)
     request = <<-SQL
       SELECT #{Invidious::Database::RecommendationSeedRecord::SQL_COLUMNS} FROM recommendation_seeds s
-      WHERE email = $1 AND NOT EXISTS (SELECT 1 FROM recommendation_feedback f
-        WHERE f.email = s.email AND f.target_id = s.video_id AND f.action = 'ignore' AND f.target_type = 'video')
+      WHERE email = $1 AND ($3 OR NOT EXISTS (SELECT 1 FROM recommendation_feedback f
+        WHERE f.email = s.email AND f.target_id = s.video_id AND f.action = 'ignore' AND f.target_type = 'video'))
       ORDER BY watched_at DESC
       LIMIT $2
       SQL
 
-    PG_DB.query_all(request, email, limit, as: Invidious::Database::RecommendationSeedRecord)
+    PG_DB.query_all(request, email, limit, include_ignored, as: Invidious::Database::RecommendationSeedRecord)
   end
 
   def select_ids(email : String, limit : Int32 = MAX_SEEDS) : Array(String)
@@ -432,7 +434,7 @@ module Invidious::Database::RecommendationFeedback
       conn = txn.connection
       conn.exec("DELETE FROM recommendation_feedback WHERE email = $1", email)
       feedback.each do |entry|
-        upsert(email, entry.action, entry.target_type, entry.target_id, conn)
+        upsert(email, entry.action, entry.target_type, entry.target_id, conn, entry.updated)
       end
     end
   end
@@ -457,15 +459,15 @@ module Invidious::Database::RecommendationFeedback
     PG_DB.exec(request, email, action, target_type, target_id)
   end
 
-  private def upsert(email : String, action : String, target_type : String, target_id : String, db = PG_DB)
+  private def upsert(email : String, action : String, target_type : String, target_id : String, db = PG_DB, updated = Time.utc)
     request = <<-SQL
       INSERT INTO recommendation_feedback (email, action, target_type, target_id, updated)
-      VALUES ($1, $2, $3, $4, now())
+      VALUES ($1, $2, $3, $4, $5)
       ON CONFLICT (email, action, target_type, target_id) DO UPDATE
-      SET updated = now()
+      SET updated = EXCLUDED.updated
       SQL
 
-    db.exec(request, email, action, target_type, target_id)
+    db.exec(request, email, action, target_type, target_id, updated)
   end
 end
 

@@ -107,11 +107,18 @@ class Invidious::Jobs::EmbedVideosJob < Invidious::Jobs::BaseJob
       raise "embedder returned #{response.status_code}: #{response.body[0, 200]}"
     end
 
-    parsed = JSON.parse(response.body)
+    parse_embeddings(response.body)
+  end
+
+  private def parse_embeddings(body : String)
+    parsed = JSON.parse(body)
+    raise "unexpected embedding model" unless parsed["model"]?.try(&.as_s?) == CONFIG.embedder_model
+    raise "unexpected embedding dimension" unless parsed["dim"]?.try(&.as_i?) == 384
     embeddings_any = parsed["embeddings"]?
     raise "embedder response missing 'embeddings'" unless embeddings_any
 
     embeddings_any.as_a.map do |row|
+      raise "invalid embedding length" unless row.as_a.size == 384
       row.as_a.map(&.as_f.to_f32)
     end
   end

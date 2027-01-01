@@ -22,7 +22,7 @@ module Invidious::Routes::API::V1::Misc
         end
       end
 
-      return Invidious::Jobs::StatisticsRefreshJob::STATISTICS.to_json
+      return Invidious::Jobs::StatisticsRefreshJob::STATISTICS.merge({"openRegistrations" => CONFIG.registration_enabled}).to_json
     end
   end
 

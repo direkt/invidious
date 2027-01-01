@@ -129,6 +129,15 @@ window.helpers = window.helpers || {
         return num;
     },
 
+    // Optimistic removals are single attempts. Never replay a POST on timeout.
+    restoreOnFailure: function (row, count) {
+        function restore() {
+            if (count) count.textContent++;
+            row.style.display = '';
+        }
+        return {onNon200: restore, onError: restore, onTimeout: restore};
+    },
+
     /** @private */
     _xhr: function (method, url, options, callbacks) {
         const xhr = new XMLHttpRequest();

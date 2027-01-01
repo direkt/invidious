@@ -205,6 +205,7 @@ class Config
   # Semantic recommendations (local embedding sidecar)
   property semantic_recommendations_enabled : Bool = false
   property embedder_url : String = ""
+  property embedder_model : String = "BAAI/bge-small-en-v1.5"
   property embedder_auth_token : String = ""
   property embedder_batch_size : Int32 = 32
   property embedder_job_interval : Int32 = 30     # seconds between sweep cycles

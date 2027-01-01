@@ -108,12 +108,7 @@
 
         var payload = 'csrf_token=' + target.parentNode.querySelector('input[name="csrf_token"]').value;
 
-        helpers.xhr('POST', url, {payload: payload}, {
-            onNon200: function (xhr) {
-                count.textContent++;
-                row.style.display = '';
-            }
-        });
+        helpers.xhr('POST', url, {payload: payload}, helpers.restoreOnFailure(row, count));
     }
 
     function remove_subscription(target) {
@@ -128,12 +123,7 @@
 
         var payload = 'csrf_token=' + target.parentNode.querySelector('input[name="csrf_token"]').value;
 
-        helpers.xhr('POST', url, {payload: payload}, {
-            onNon200: function (xhr) {
-                count.textContent++;
-                row.style.display = '';
-            }
-        });
+        helpers.xhr('POST', url, {payload: payload}, helpers.restoreOnFailure(row, count));
     }
 
     addEventListener('keydown', function (event) {

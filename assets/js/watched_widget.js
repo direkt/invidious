@@ -9,11 +9,7 @@ function mark_watched(target) {
     var url = '/watch_ajax?action=mark_watched&redirect=false' +
         '&id=' + target.getAttribute('data-id');
 
-    helpers.xhr('POST', url, {payload: payload}, {
-        onNon200: function (xhr) {
-            tile.style.display = '';
-        }
-    });
+    helpers.xhr('POST', url, {payload: payload}, helpers.restoreOnFailure(tile));
 }
 
 function mark_unwatched(target) {
@@ -25,10 +21,5 @@ function mark_unwatched(target) {
     var url = '/watch_ajax?action=mark_unwatched&redirect=false' +
         '&id=' + target.getAttribute('data-id');
 
-    helpers.xhr('POST', url, {payload: payload}, {
-        onNon200: function (xhr) {
-            count.textContent++;
-            tile.style.display = '';
-        }
-    });
+    helpers.xhr('POST', url, {payload: payload}, helpers.restoreOnFailure(tile, count));
 }

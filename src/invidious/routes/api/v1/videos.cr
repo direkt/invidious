@@ -385,14 +385,15 @@ module Invidious::Routes::API::V1::Videos
 
         # IA doesn't handle leading hyphens,
         # so we use https://archive.org/details/youtubeannotations_64
+        archive_id = video_id
         if index == "62"
           index = "64"
-          video_id = video_id.sub(/^-/, 'A')
+          archive_id = video_id.sub(/^-/, 'A')
         end
 
-        file = URI.encode_www_form("#{video_id[0, 3]}/#{video_id}.xml")
+        file = URI.encode_www_form("#{archive_id[0, 3]}/#{archive_id}.xml")
 
-        location = make_client(INTERNET_ARCHIVE_URL, &.get("/download/youtubeannotations_#{index}/#{video_id[0, 2]}.tar/#{file}"))
+        location = make_client(INTERNET_ARCHIVE_URL, &.get("/download/youtubeannotations_#{index}/#{archive_id[0, 2]}.tar/#{file}"))
 
         response = if redirect = location.headers["Location"]?
                      make_client(URI.parse(redirect), &.get(redirect))

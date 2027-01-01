@@ -34,6 +34,10 @@ end
 
 # Replaces the wait and the HTTP call.
 class Invidious::Jobs::EmbedVideosJob
+  def parse_test_response(body)
+    parse_embeddings(body)
+  end
+
   property spec_embedder_down = false
   getter spec_waited = Time::Span.zero
 
@@ -66,6 +70,16 @@ private def run_embed_job(queue, embedder_down = false)
 end
 
 Spectator.describe Invidious::Jobs::EmbedVideosJob do
+  it "rejects a different model even with the same vector dimension" do
+    job = Invidious::Jobs::EmbedVideosJob.new
+    vector = Array.new(384, 1.0)
+    response = {model: CONFIG.embedder_model, dim: 384, embeddings: [vector]}
+    expect(job.parse_test_response(response.to_json).first.size).to eq(384)
+    expect { job.parse_test_response(response.merge({model: "other"}).to_json) }.to raise_error(Exception, /unexpected embedding model/)
+    expect { job.parse_test_response(response.merge({dim: 128}).to_json) }.to raise_error(Exception, /unexpected embedding dimension/)
+    expect { job.parse_test_response(response.merge({embeddings: [[1.0]]}).to_json) }.to raise_error(Exception, /invalid embedding length/)
+  end
+
   it "stores the same MD5 fingerprint as the database pending query" do
     run_embed_job(1)
     expect(Invidious::Database::VideoEmbeddings.job_spec_fingerprint).to eq("1cb251ec0d568de6a929b520c4aed8d1")

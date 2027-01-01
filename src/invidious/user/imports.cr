@@ -128,12 +128,26 @@ struct Invidious::User
 
           next if action.nil? || target_type.nil? || target_id.nil?
 
+          case target_type
+          when "channel"
+            next unless {"boost", "demote", "block"}.includes?(action) && Invidious::Recommendations.valid_channel_id?(target_id)
+          when "video"
+            next unless {"hide", "less", "ignore"}.includes?(action) && validate_video_id(target_id)
+          else
+            next
+          end
+
+          now = Time.utc.to_unix
+          updated = item["updatedAt"]?.try(&.as_i64?) || now
           Invidious::Recommendations::Feedback.new(
             action: action,
             target_type: target_type,
             target_id: target_id,
+            updated: Time.unix(updated.clamp(0_i64, now)),
           )
         end
+        # Last valid choice wins per channel. Video preferences are independent.
+        feedback.reverse!.uniq! { |entry| {entry.target_type, entry.target_id, entry.target_type == "channel" ? "" : entry.action} }
 
         Invidious::Database::RecommendationFeedback.replace(user.email, feedback)
       end

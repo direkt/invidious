@@ -10,12 +10,26 @@ var notifications, delivered;
 var notification_page = {};
 var notifications_mock = { close: function () { } };
 
+var reconnect_delay = 1000;
+
+function reconnect_notifications(page, owner) {
+    if (!page || page !== notification_page || notifications !== owner) return;
+    notifications = notifications_mock;
+    setTimeout(function () {
+        if (page === notification_page && notifications === notifications_mock) get_subscriptions();
+    }, reconnect_delay);
+    reconnect_delay = Math.min(reconnect_delay * 2, 60000);
+}
+
 function get_subscriptions() {
     var page = notification_page;
+    function retry() { reconnect_notifications(page, notifications_mock); }
     helpers.xhr('GET', '/api/v1/auth/subscriptions', {
         retries: 5,
         entity_name: 'subscriptions'
     }, {
+        onNon200: retry,
+        onTotalFail: retry,
         on200: function (subscriptions) {
             if (page && page === notification_page) create_notification_stream(subscriptions);
         }
@@ -70,13 +84,11 @@ function create_notification_stream(subscriptions) {
 
     var stream = notifications;
     var page = notification_page;
-    notifications.addEventListener('error', function (e) {
-        if (notifications !== stream) return;
-        console.warn('Something went wrong with notifications, trying to reconnect...');
-        notifications = notifications_mock;
-        setTimeout(function () {
-            if (page === notification_page) get_subscriptions();
-        }, 1000);
+    function retry() { reconnect_notifications(page, stream); }
+    stream.addEventListener('error', retry);
+    stream.addEventListener('readystatechange', function (event) {
+        if (event.readyState === stream.CLOSED) retry();
+        if (notifications === stream && event.readyState === stream.OPEN) reconnect_delay = 1000;
     });
 
     notifications.stream();

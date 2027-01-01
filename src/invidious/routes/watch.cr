@@ -64,16 +64,6 @@ module Invidious::Routes::Watch
     # An unplayable video (rendered with its error, or refused below because no
     # player can play it on this instance) hasn't actually been watched.
     playable = video.unplayable_reason.nil? && !(video.no_backend_streams? && CONFIG.disabled?("dash"))
-    if watched && preferences.watch_history && playable
-      Invidious::Database::Users.mark_watched(user.as(User), id)
-    end
-
-    # Keep the notification when the video can't be played (the error record is
-    # rendered, but the user hasn't actually watched the video).
-    if CONFIG.enable_user_notifications && notifications && notifications.includes?(id) && playable
-      Invidious::Database::Users.remove_notification(user.as(User), id)
-      env.get("user").as(User).notifications.delete(id)
-    end
 
     related_videos = video.related_videos
     blocked_rules = Invidious::ContentFilters.compile(preferences)
@@ -184,6 +174,7 @@ module Invidious::Routes::Watch
 
     thumbnail = "/vi/#{video.id}/maxres.jpg"
 
+    raw_url = nil
     if params.raw
       if reason = video.reason
         return Errors.error_template(500, InfoException.new(video.subreason || reason))
@@ -211,8 +202,23 @@ module Invidious::Routes::Watch
         end
       end
 
-      return env.redirect url
+      raw_url = url
     end
+
+    # Only acknowledge after playback resolution, never in a waiting room.
+    acknowledge = video.reason.nil? && !video.premiere_timestamp.try(&.> Time.utc)
+    if watched && preferences.watch_history && acknowledge
+      Invidious::Database::Users.mark_watched(user.as(User), id)
+    end
+
+    # Keep the notification when the video can't be played (the error record is
+    # rendered, but the user hasn't actually watched the video).
+    if CONFIG.enable_user_notifications && notifications && notifications.includes?(id) && acknowledge
+      Invidious::Database::Users.remove_notification(user.as(User), id)
+      env.get("user").as(User).notifications.delete(id)
+    end
+
+    return env.redirect raw_url if raw_url
 
     # Structure used for the download widget
     video_assets = Invidious::Frontend::WatchPage::VideoAssets.new(
@@ -284,7 +290,10 @@ module Invidious::Routes::Watch
 
     case action = env.params.query["action"]?
     when "mark_watched"
-      Invidious::Database::Users.mark_watched(user, id)
+      unless user.preferences.watch_history || user.preferences.use_watch_history_for_recommendations
+        return Errors.error_json(409, "Watch history and recommendation history are disabled in preferences.")
+      end
+      Invidious::Database::Users.mark_watched(user, id) if user.preferences.watch_history
 
       if user.preferences.use_watch_history_for_recommendations
         begin
@@ -295,6 +304,7 @@ module Invidious::Routes::Watch
         end
       end
     when "mark_unwatched"
+      return Errors.error_json(409, "Watch history is disabled in preferences.") unless user.preferences.watch_history
       Invidious::Database::Users.mark_unwatched(user, id)
     else
       return Errors.error_json(400, "Unsupported action #{action}")

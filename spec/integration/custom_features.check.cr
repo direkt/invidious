@@ -19,6 +19,7 @@ require "../../src/invidious/database/statistics"
 require "../../src/invidious/database/users"
 require "../../src/invidious/database/playlists"
 require "../../src/invidious/user/imports"
+require "../../src/invidious/user/exports"
 
 module Invidious::User::Import
   module YoutubeAPI
@@ -81,6 +82,72 @@ end
 Spectator.describe "Custom database features" do
   before_each do
     reset_review_database
+  end
+
+  it "reads current subscriptions from a populated dirty feed with refresh disabled" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user
+    user.feed_needs_update = true
+    Invidious::Database::Users.insert(user)
+    PG_DB.exec("INSERT INTO channel_videos VALUES ('video-a','Upload',now(),now(),'channel-a','Author',600,false,NULL,100)")
+    PG_DB.exec("CREATE MATERIALIZED VIEW subscriptions_#{sha256(user.email)} AS SELECT * FROM channel_videos")
+    PG_DB.exec("INSERT INTO channel_videos VALUES ('video-b','Upload',now(),now(),'channel-b','Author',600,false,NULL,100), ('video-c','Upload',now(),now(),'channel-c','Author',600,false,NULL,100)")
+    old = CONFIG.feed_threads
+    begin
+      CONFIG.feed_threads = 0
+      expect(Invidious::User::Users.get_subscription_feed(user)[0].map(&.id).sort).to eq(%w[video-a video-b])
+      query = Invidious::Search::Query.new(HTTP::Params.parse("q=Upload"), :subscriptions)
+      expect(Invidious::Search::Processors.subscriptions(query, user).map(&.id)).to eq(%w[video-b video-a])
+    ensure
+      CONFIG.feed_threads = old
+    end
+  end
+
+  it "paginates tied subscription search results without a materialized view" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user
+    PG_DB.exec(<<-SQL)
+      INSERT INTO channel_videos
+      SELECT 'video-' || n, 'Music', now(), now(), 'channel-a', 'Author', 600, false, NULL, 100, false
+      FROM generate_series(10,30) AS n
+      SQL
+    first = Invidious::Search::Query.new(HTTP::Params.parse("q=subscriptions:true+music"))
+    page = Invidious::Search::Processors.subscriptions(first, user)
+    expect(page.map(&.id)).to eq((11..30).map { |i| "video-#{i}" }.reverse)
+    params = first.to_http_params
+    params["page"] = "2"
+    second = Invidious::Search::Query.new(params)
+    expect(second.type.subscriptions?).to be_true
+    expect(Invidious::Search::Processors.subscriptions(second, user).map(&.id)).to eq(["video-10"])
+  end
+
+  it "keeps the last valid channel choice on feedback import" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user
+    channel = "UC" + "a"*22
+    entries = %w[block boost hide].map { |action| {action: action, targetType: "channel", targetId: channel} }
+    entries << {action: "boost", targetType: "channel", targetId: "invalid"}
+    Invidious::User::Import.from_invidious(user, {recommendation_feedback: entries}.to_json)
+    expect(Invidious::Database::RecommendationFeedback.select(user.email).map(&.action)).to eq(["boost"])
+  end
+
+  it "round trips expired feedback and ignored watch seeds" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user
+    Invidious::Database::Users.insert(user)
+    feedback = Invidious::Database::RecommendationFeedback
+    seeds = Invidious::Database::RecommendationSeeds
+    id = "web12345678"
+    seeds.upsert(user.email, id, "Example", nil, nil)
+    feedback.set_video_preference(user.email, id, "less", true)
+    feedback.set_video_preference(user.email, id, "ignore", true)
+    PG_DB.exec("UPDATE recommendation_feedback SET updated = now() - interval '15 days'")
+    before = feedback.select(user.email).first.updated.to_unix
+    body = Invidious::User::Export.to_invidious(user)
+    Invidious::User::Import.from_invidious(user, body)
+    expect(feedback.select(user.email).map(&.updated.to_unix)).to eq([before, before])
+    feedback.set_video_preference(user.email, id, "ignore", false)
+    expect(seeds.select_recent(user.email).map(&.video_id)).to eq([id])
   end
 
   it "distinguishes feed changes from metadata and preserves optional premiere and duration fields" do
@@ -633,6 +700,27 @@ Spectator.describe "Recommendation discovery persistence" do
     expect(Invidious::Database::VideoEmbeddings.select_pending(10).map(&.video_id)).not_to contain(pending.video_id)
   end
 
+  it "requeues unchanged text and excludes vectors from an earlier embedding model" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    embeddings = Invidious::Database::VideoEmbeddings
+    Invidious::Database::RecommendationCandidates.upsert([recommendation_test_item(1)])
+    item = embeddings.select_pending(1).first
+    digest = Digest::MD5.hexdigest(item.text)
+    embeddings.upsert(item.video_id, digest, Array(Float32).new(384, 1_f32))
+    expect(embeddings.select_pending(1)).to be_empty
+    model = CONFIG.embedder_model
+    begin
+      CONFIG.embedder_model = "another-384-dimensional-model"
+      expect(embeddings.select_pending(1).map(&.video_id)).to eq([item.video_id])
+      expect(embeddings.count).to eq(0_i64)
+    ensure
+      CONFIG.embedder_model = model
+    end
+    PG_DB.exec("UPDATE video_embeddings SET text_fingerprint = $1", digest)
+    expect(embeddings.select_pending(1).map(&.video_id)).to eq([item.video_id])
+    expect(embeddings.count_for_video_ids([item.video_id])).to eq(0_i64)
+  end
+
   it "drops the unused vector index when migrating" do
     Invidious::Database::Migrator.new(PG_DB).migrate
     indexes = PG_DB.query_all("SELECT indexname FROM pg_indexes WHERE tablename = 'video_embeddings'", as: String)
@@ -938,16 +1026,36 @@ Spectator.describe "Background refresh workers" do
     Invidious::Database::Migrator.new(PG_DB).migrate
     Invidious::Database::Users.insert(review_user)
     PG_DB.exec("INSERT INTO channel_videos VALUES ('popular','Clip',now(),now(),'channel-a','Creator',600,false,NULL,0,false)")
-    software = {"name" => "test", "version" => "1", "branch" => "local"}
-    expect { Invidious::Jobs::StatisticsRefreshJob.new(software).begin }.to raise_error(ReviewCycleDone)
-    stats = Invidious::Jobs::StatisticsRefreshJob::STATISTICS
-    expect(stats["software"]).to eq(software)
-    expect(stats.dig("usage", "users", "total")).to eq(1_i64)
-    expect { Invidious::Jobs::RefreshRecentViewsJob.new(batch_size: 1).begin }.to raise_error(ReviewCycleDone)
-    expect { Invidious::Jobs::PullPopularVideosJob.new.begin }.to raise_error(ReviewCycleDone)
-    popular = Invidious::Jobs::PullPopularVideosJob::POPULAR_VIDEOS.get
-    expect(popular.map(&.id)).to eq(["popular"])
-    expect(popular.first.views).to eq(123_i64)
+    flags = {CONFIG.statistics_enabled, CONFIG.popular_enabled}
+    begin
+      CONFIG.statistics_enabled = CONFIG.popular_enabled = true
+      software = {"name" => "test", "version" => "1", "branch" => "local"}
+      expect { Invidious::Jobs::StatisticsRefreshJob.new(software).begin }.to raise_error(ReviewCycleDone)
+      stats = Invidious::Jobs::StatisticsRefreshJob::STATISTICS
+      expect(stats["software"]).to eq(software)
+      expect(stats.dig("usage", "users", "total")).to eq(1_i64)
+      expect { Invidious::Jobs::RefreshRecentViewsJob.new(batch_size: 1).begin }.to raise_error(ReviewCycleDone)
+      expect { Invidious::Jobs::PullPopularVideosJob.new.begin }.to raise_error(ReviewCycleDone)
+      popular = Invidious::Jobs::PullPopularVideosJob::POPULAR_VIDEOS.get
+      expect(popular.map(&.id)).to eq(["popular"])
+      expect(popular.first.views).to eq(123_i64)
+
+      CONFIG.statistics_enabled = CONFIG.popular_enabled = false
+      PG_DB.exec("DELETE FROM users")
+      PG_DB.exec("DELETE FROM channel_videos")
+      expect { Invidious::Jobs::StatisticsRefreshJob.new(software).begin }.to raise_error(ReviewCycleDone)
+      expect { Invidious::Jobs::PullPopularVideosJob.new.begin }.to raise_error(ReviewCycleDone)
+      expect(stats.dig("usage", "users", "total")).to eq(1_i64)
+      expect(Invidious::Jobs::PullPopularVideosJob::POPULAR_VIDEOS.get.map(&.id)).to eq(["popular"])
+
+      CONFIG.statistics_enabled = CONFIG.popular_enabled = true
+      expect { Invidious::Jobs::StatisticsRefreshJob.new(software).begin }.to raise_error(ReviewCycleDone)
+      expect { Invidious::Jobs::PullPopularVideosJob.new.begin }.to raise_error(ReviewCycleDone)
+      expect(stats.dig("usage", "users", "total")).to eq(0_i64)
+      expect(Invidious::Jobs::PullPopularVideosJob::POPULAR_VIDEOS.get).to be_empty
+    ensure
+      CONFIG.statistics_enabled, CONFIG.popular_enabled = flags
+    end
   end
 
   it "processes more than one slot of channels, subscriptions and user feeds" do

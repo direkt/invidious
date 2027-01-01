@@ -305,6 +305,12 @@ function get_playlist(plid) {
 
     playlist.innerHTML = spinnerHTMLwithHR;
 
+    function playlistFailed() {
+        playlist.innerHTML = '';
+        var control = document.getElementById('continue');
+        if (control) control.style.display = '';
+    }
+
     var plid_url;
     if (plid.startsWith('RD')) {
         plid_url = '/api/v1/mixes/' + plid +
@@ -341,10 +347,8 @@ function get_playlist(plid) {
                 location.assign(url.pathname + url.search);
             });
         },
-        onNon200: function (xhr) {
-            playlist.innerHTML = '';
-            document.getElementById('continue').style.display = '';
-        },
+        onNon200: playlistFailed,
+        onTotalFail: playlistFailed,
         onError: function (xhr) {
             playlist.innerHTML = spinnerHTMLwithHR;
         },

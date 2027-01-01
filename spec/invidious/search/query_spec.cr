@@ -15,6 +15,18 @@ Spectator.describe Invidious::Search::Query do
     #  Query parsing
     # -------------------
 
+    it "retains subscription scope, region and smart search inhibition on subsequent pages" do
+      query = described_class.new(HTTP::Params.parse("q=subscriptions:true+music"), :regular, "DE")
+      params = query.to_http_params
+      params["page"] = "2"
+      second = described_class.new(params, :regular, params["region"]?)
+      expect(second.type.subscriptions?).to be_true
+      expect(second.text).to eq("music")
+      expect(second.region).to eq("DE")
+      literal = described_class.new(HTTP::Params.parse("q=%5Chttps://youtu.be/web12345678"))
+      expect(described_class.new(literal.to_http_params).url?).to be_false
+    end
+
     it "checks emptiness before removing legacy filters" do
       expect(described_class.new(HTTP::Params.parse("q=++")).empty?).to be_true
       query = described_class.new(HTTP::Params.parse("q=duration:long"))

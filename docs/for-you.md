@@ -135,7 +135,12 @@ Compose enables `check_tables` and the application runs all migrations on first
 startup. For existing databases, run the built binary's `--migrate` command
 before starting the new application. The semantic worker requires
 `semantic_recommendations_enabled: true` and an `embedder_url` serving
-384-dimensional vectors.
+384-dimensional vectors. Compose passes `EMBEDDER_MODEL` to both services
+(default `BAAI/bge-small-en-v1.5`). For other deployments, set
+`embedder_model` to the model ID returned by the sidecar. Restart both
+services together when changing models. The worker rebuilds unversioned
+vectors and vectors from older models in batches. Semantic ranking excludes
+those vectors until their replacements are ready.
 
 Run `crystal spec` and `node --test spec/js/custom_features.test.js`. Use a
 disposable pgvector database named `invidious_review` for the database suite.

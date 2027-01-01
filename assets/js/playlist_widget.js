@@ -25,11 +25,7 @@ function add_playlist_item(target) {
         '&video_id=' + target.getAttribute('data-id') +
         '&playlist_id=' + target.getAttribute('data-plid');
 
-    helpers.xhr('POST', url, {payload: payload}, {
-        onNon200: function (xhr) {
-            tile.style.display = '';
-        }
-    });
+    helpers.xhr('POST', url, {payload: payload}, helpers.restoreOnFailure(tile));
 }
 
 function remove_playlist_item(target) {
@@ -40,9 +36,5 @@ function remove_playlist_item(target) {
         '&set_video_id=' + target.getAttribute('data-index') +
         '&playlist_id=' + target.getAttribute('data-plid');
 
-    helpers.xhr('POST', url, {payload: payload}, {
-        onNon200: function (xhr) {
-            tile.style.display = '';
-        }
-    });
+    helpers.xhr('POST', url, {payload: payload}, helpers.restoreOnFailure(tile));
 }

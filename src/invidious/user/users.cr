@@ -185,6 +185,11 @@ module Invidious::User::Users
     return [] of ChannelVideo, [] of ChannelVideo, 0 if user.subscriptions.empty?
 
     notification_ids = Invidious::Database::Users.select_notifications(user)
+    # A stale view can return a full page even when subscriptions changed.
+    unless user.feed_needs_update == false
+      return read_subscription_feed(user, subscription_videos_sql, user.subscriptions, limit, offset, notification_ids)
+    end
+
     begin
       feed = read_subscription_feed(user, subscription_videos_sql(user), user.subscriptions, limit, offset, notification_ids)
       # A page containing only notifications is still a complete result.

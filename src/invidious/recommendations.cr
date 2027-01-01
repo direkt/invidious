@@ -82,8 +82,8 @@ module Invidious::Recommendations
   end
 
   def record_watch(user : Invidious::User, video : ::Video, preferences : ::Preferences, watched_seconds : Int32 = 0)
-    return unless preferences.use_watch_history_for_recommendations
-    return if Invidious::Database::RecommendationFeedback.ignored?(user.email, video.id)
+    return :skipped unless preferences.use_watch_history_for_recommendations
+    return :skipped if Invidious::Database::RecommendationFeedback.ignored?(user.email, video.id)
 
     keywords = extract_seed_keywords(video)
 
@@ -98,13 +98,21 @@ module Invidious::Recommendations
       video.length_seconds > 0 ? watched_seconds.to_f / video.length_seconds : 0.0
     )
 
+    save_watch_snapshot(video)
+    :stored
+  rescue ex
+    LOGGER.warn("recommendations.record_watch failed (#{ex.class})")
+    :failed
+  end
+
+  private def save_watch_snapshot(video : ::Video)
     return if Invidious::Database::VideoRecommendations.fresh?(video.id)
     snapshot = video.related_videos.first(RELATED_PER_SEED).compact_map do |related_video|
       recommendation_from_related_video(related_video, metadata_source: "stored_related")
     end
     Invidious::Database::VideoRecommendations.upsert(video.id, snapshot)
   rescue ex
-    LOGGER.warn("recommendations.record_watch failed (#{ex.class})")
+    LOGGER.warn("recommendations.watch_snapshot failed (#{ex.class})")
   end
 
   private def schedule_snapshot_refresh(
@@ -626,6 +634,7 @@ module Invidious::Recommendations
     parts = [] of String
     parts << "alg:personalized_v12"
     parts << CONFIG.semantic_recommendations_enabled.to_s
+    parts << Invidious::Database::VideoEmbeddings.fingerprint_prefix if CONFIG.semantic_recommendations_enabled
     parts << feed_mode
     parts << page_targets(100, feed_mode).values.join(",") if feed_mode == "explore"
     parts << (Time.utc.to_unix // 86400).to_s

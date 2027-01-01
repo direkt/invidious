@@ -123,13 +123,6 @@ module Invidious::Routes::Embed
       params.annotations = true
     end
 
-    # Keep the notification when no player can play the video on this instance
-    playable = video.unplayable_reason.nil? && !(video.no_backend_streams? && CONFIG.disabled?("dash"))
-    if CONFIG.enable_user_notifications && notifications && notifications.includes?(id) && playable
-      Invidious::Database::Users.remove_notification(user.as(User), id)
-      env.get("user").as(User).notifications.delete(id)
-    end
-
     fmt_stream = video.fmt_stream
     adaptive_fmts = video.adaptive_fmts
 
@@ -187,6 +180,7 @@ module Invidious::Routes::Embed
 
     thumbnail = "/vi/#{video.id}/maxres.jpg"
 
+    raw_url = nil
     if params.raw
       if reason = video.reason
         return Errors.error_template(500, InfoException.new(video.subreason || reason))
@@ -200,8 +194,17 @@ module Invidious::Routes::Embed
         url = fmt["url"].as_s if fmt["quality"].as_s == params.quality
       end
 
-      return env.redirect url
+      raw_url = url
     end
+
+    # Only acknowledge after playback resolution, never in a waiting room.
+    acknowledge = video.reason.nil? && !video.premiere_timestamp.try(&.> Time.utc)
+    if CONFIG.enable_user_notifications && notifications && notifications.includes?(id) && acknowledge
+      Invidious::Database::Users.remove_notification(user.as(User), id)
+      env.get("user").as(User).notifications.delete(id)
+    end
+
+    return env.redirect raw_url if raw_url
 
     if CONFIG.invidious_companion.present?
       invidious_companion = CONFIG.invidious_companion.sample

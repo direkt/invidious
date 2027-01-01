@@ -72,7 +72,9 @@ module Invidious::Routes::Recommendations
       seconds = seconds.clamp(0, video.length_seconds.clamp(0, 604800))
       threshold = {60, {15, (video.length_seconds * 0.2).to_i}.max}.min
       return Errors.error_json(400, "Insufficient playback time.") if progress && seconds < threshold
-      Invidious::Recommendations.record_watch(user, video, user.preferences, seconds)
+      if Invidious::Recommendations.record_watch(user, video, user.preferences, seconds) == :failed
+        return Errors.error_json(503, "Unable to save watch progress.")
+      end
     when "hide_video"
       video_id = env.params.query["id"]?
       return Errors.error_json(400, "Missing video id.") if video_id.nil?

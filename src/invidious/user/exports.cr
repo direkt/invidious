@@ -101,11 +101,14 @@ struct Invidious::User
         getter target_type : String
         @[JSON::Field(key: "targetId")]
         getter target_id : String
+        @[JSON::Field(key: "updatedAt")]
+        getter updated_at : Int64
 
         def initialize(entry : ::Invidious::Database::RecommendationFeedbackRecord)
           @action = entry.action
           @target_type = entry.target_type
           @target_id = entry.target_id
+          @updated_at = entry.updated.to_unix
         end
       end
 
@@ -113,7 +116,7 @@ struct Invidious::User
         @subscriptions = user.subscriptions
         @watch_history = user.watched
         @recommendation_history = ::Invidious::Database::RecommendationSeeds
-          .select_recent(user.email, ::Invidious::Database::RecommendationSeeds::MAX_SEEDS)
+          .select_recent(user.email, ::Invidious::Database::RecommendationSeeds::MAX_SEEDS, include_ignored: true)
           .map { |seed| WatchedVideo.new(seed) }
         @recommendation_feedback = ::Invidious::Database::RecommendationFeedback.select(user.email)
           .map { |entry| Feedback.new(entry) }
