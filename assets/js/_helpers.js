@@ -63,6 +63,10 @@ window.helpers = window.helpers || {
         var fallback = body.innerHTML;
         body.innerHTML = helpers.commentSpinner;
 
+        function restoreReplies() {
+            body.innerHTML = fallback;
+        }
+
         helpers.xhr('GET', url, {}, {
             on200: function (response) {
                 if (appendMore) {
@@ -89,12 +93,11 @@ window.helpers = window.helpers || {
                     body.appendChild(div);
                 }
             },
-            onNon200: function (xhr) {
-                body.innerHTML = fallback;
-            },
+            onNon200: restoreReplies,
+            onError: restoreReplies,
             onTimeout: function (xhr) {
                 console.warn('Pulling comments failed');
-                body.innerHTML = fallback;
+                restoreReplies();
             }
         });
     },

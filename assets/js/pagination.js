@@ -16,7 +16,6 @@ function save_data(){
 
 function button_press(){
     let prev_data = get_data();
-    if (!prev_data.length) return null;
 
     // Sanity check. Nowhere should the current continuation token exist in the cache 
     // but it can happen when using the browser's back feature. As such we'd need to travel
@@ -27,9 +26,9 @@ function button_press(){
         prev_data.length = conflict_at;
     }
 
-    const prev_ctoken = prev_data.pop();
-
-    // On the first page, the stored continuation token is null.
+    // Direct links and rewound history can have no previous token.
+    // Treat them like the stored first page, preserving the current filters.
+    const prev_ctoken = prev_data.pop() || null;
     if (prev_ctoken === null) {
         sessionStorage.removeItem(CONT_CACHE_KEY);
         let url = set_continuation();

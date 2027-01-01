@@ -124,35 +124,29 @@ def get_batch_channels(channels)
   finished_channel = Channel(String?).new
   max_threads = 10
 
-  spawn do
-    active_threads = 0
-    active_channel = Channel(Nil).new
+  # Each result also releases a lookup slot, including failed lookups.
+  final = [] of String
+  active = 0
+  channels.each do |ucid|
+    if active == max_threads
+      finished_channel.receive.try { |id| final << id }
+      active -= 1
+    end
 
-    channels.each do |ucid|
-      if active_threads >= max_threads
-        active_channel.receive
-        active_threads -= 1
+    active += 1
+    spawn do
+      result = begin
+        Invidious::Channels::Channels.get_channel(ucid)
+        ucid
+      rescue
+        nil
       end
-
-      active_threads += 1
-      spawn do
-        begin
-          Invidious::Channels::Channels.get_channel(ucid)
-          finished_channel.send(ucid)
-        rescue
-          finished_channel.send(nil)
-        ensure
-          active_channel.send(nil)
-        end
-      end
+      finished_channel.send(result)
     end
   end
 
-  final = [] of String
-  channels.size.times do
-    if ucid = finished_channel.receive
-      final << ucid
-    end
+  active.times do
+    finished_channel.receive.try { |id| final << id }
   end
 
   return final

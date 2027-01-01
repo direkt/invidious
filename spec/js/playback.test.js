@@ -237,6 +237,27 @@ test('continuation pages render a localized previous button in both directions',
     }
 });
 
+test('Previous on a direct continuation falls back to the filtered first page', () => {
+    for (const history of [[], ['older'], [null], ['abc', 'next']]) {
+        const {context, elements, listener} = page({});
+        context.location = context.document.location = new URL('https://test/videos?sort=new&continuation=abc');
+        context.URLSearchParams = URLSearchParams;
+        context.sessionStorage = {
+            getItem: () => JSON.stringify(history),
+            setItem() {},
+            removeItem() {},
+        };
+        elements['pagination-data'] = {textContent: '{}'};
+        const container = {getElementsByClassName: () => [{addEventListener: context.addEventListener}]};
+        context.document.getElementsByClassName = name => name === 'page-prev-container' ? [container] : [];
+        vm.runInNewContext(script('pagination.js'), context);
+        listener.DOMContentLoaded();
+        listener.click();
+        assert.equal(context.location.searchParams.get('continuation'), history[0] === 'older' ? 'older' : null);
+        assert.equal(context.location.searchParams.get('sort'), 'new');
+    }
+});
+
 test('all explicit timestamps override saved classic playback time', () => {
     assert.equal(playback().video.currentTime, 40);
     for (const name of ['start', 'time_continue', 't']) {
@@ -402,8 +423,12 @@ for (const community of [true, false]) {
             assert.equal(url, base + '?format=html&hl=fr&thin_mode=true&continuation=token' + action);
             return callbacks;
         };
-        load(false).onNon200();
-        assert.equal(body.innerHTML, 'fallback');
+        for (const failure of ['onNon200', 'onTimeout', 'onError']) {
+            const callbacks = load(false);
+            assert.equal(body.innerHTML, context.helpers.commentSpinner);
+            callbacks[failure]?.();
+            assert.equal(body.innerHTML, 'fallback');
+        }
         load(false).on200({contentHtml: 'first'});
         const anchor = body.children[0].children[0];
         assert.equal(anchor.textContent, 'Cacher');
