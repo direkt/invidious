@@ -28,7 +28,10 @@ module Invidious::Database::Users
 
   def delete(user : User)
     request = <<-SQL
-      WITH removed_groups AS (DELETE FROM subscription_groups WHERE email = $1)
+      WITH removed_groups AS (DELETE FROM subscription_groups WHERE email = $1),
+      owned AS (SELECT id FROM playlists WHERE author = $1 AND id LIKE 'IV%'),
+      removed_items AS (DELETE FROM playlist_videos WHERE plid IN (SELECT id FROM owned)),
+      removed_playlists AS (DELETE FROM playlists WHERE id IN (SELECT id FROM owned))
       DELETE FROM users *
       WHERE email = $1
       SQL
@@ -84,14 +87,21 @@ module Invidious::Database::Users
   #  Update (channels)
   # -------------------
 
-  def update_subscriptions(user : User)
+  def import_subscriptions(user : User, channels : Array(String))
+    return if channels.empty?
+
+    # Merge with current membership, including changes made during channel lookup.
     request = <<-SQL
       UPDATE users
-      SET feed_needs_update = true, subscriptions = $1
+      SET feed_needs_update = true,
+          subscriptions = array_cat(subscriptions, ARRAY(
+            SELECT id FROM unnest($1::text[]) AS incoming(id)
+            WHERE NOT (id = ANY(subscriptions))
+          ))
       WHERE email = $2
       SQL
 
-    PG_DB.exec(request, user.subscriptions, user.email)
+    PG_DB.exec(request, channels, user.email)
   end
 
   def subscribe_channel(user : User, ucid : String)
@@ -124,7 +134,7 @@ module Invidious::Database::Users
   #  Update (notifs)
   # -------------------
 
-  def add_multiple_notifications(channel_id : String, video_ids : Array(String))
+  def add_multiple_notifications(channel_id : String, video_ids : Array(String), conn : DB::Connection)
     request = <<-SQL
       UPDATE users
       SET notifications = array_cat(notifications, $1),
@@ -132,7 +142,7 @@ module Invidious::Database::Users
       WHERE $2 = ANY(subscriptions)
       SQL
 
-    PG_DB.exec(request, video_ids, channel_id)
+    conn.exec(request, video_ids, channel_id)
   end
 
   def remove_notification(user : User, vid : String)

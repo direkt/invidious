@@ -104,6 +104,12 @@ def get_video(id : String, region = nil)
   Video.new({id: id, info: info, updated: Time.utc})
 end
 
+module Invidious::JSONify::APIv1
+  def self.video(video : Video, json : JSON::Builder, locale)
+    json.object { json.field "videoId", video.id }
+  end
+end
+
 module Invidious::Playlists::Playlists
   def self.fetch_playlist(id : String) : Playlist
     raise "Unexpected remote playlist request"
@@ -664,6 +670,52 @@ Spectator.describe "Route regressions" do
       {% end %}
     end
   {% end %}
+
+  it "removes owned playlists and their items before the account email can be reused" do
+    user = route_user("deleted-owner@example.test")
+    other = route_user("other-owner@example.test")
+    IV::Database::Users.insert(user)
+    IV::Database::Users.insert(other)
+    PG_DB.exec("CREATE MATERIALIZED VIEW subscriptions_#{sha256(user.email)} AS SELECT 1 AS id")
+    owned = IV::Playlists::Playlists.create_playlist("Mine", PlaylistPrivacy::Public, user)
+    IV::Playlists::Playlists.add_video(owned.id, get_video("web12345678"))
+    IV::Database::Playlists.subscribe(owned, other.email)
+    saved = IV::Playlists::Playlists.create_playlist("Other", PlaylistPrivacy::Public, other)
+    IV::Database::Playlists.subscribe(saved, user.email)
+
+    token = IV::Helpers::Tokens.generate_response("test-session", {":delete_account"}, HMAC_KEY)
+    IV::Routes::Account.post_delete(account_post("delete_account", user, token))
+    IV::Database::Users.insert(route_user(user.email))
+    expect(IV::Database::Playlists.select_like_iv(user.email)).to be_empty
+    expect(PG_DB.query_one("SELECT count(*) FROM playlist_videos WHERE plid = $1", owned.id, as: Int64)).to eq(0_i64)
+    expect(IV::Database::Playlists.subscribed?(owned.id, other.email)).to be_false
+    expect(IV::Database::Playlists.select_like_iv(other.email).map(&.id)).to eq([saved.id])
+  end
+
+  it "delivers the next live notification when a video lookup fails" do
+    output = IO::Memory.new
+    env = HTTP::Server::Context.new(HTTP::Request.new("GET", "/"), HTTP::Server::Response.new(output))
+    env.set("preferences", Preferences.from_json("{}"))
+    connections = Channel({Bool, Channel(PQ::Notification)}).new(2)
+    spawn { IV::Helpers.create_notification_stream(env, ["channel"], connections) }
+    _, connection = connections.receive
+    begin
+      %w[unavailable web12345678].each do |id|
+        payload = {topic: "channel", videoId: id, published: Time.utc.to_unix}.to_json
+        connection.send(PQ::Notification.new(1, "notifications", payload))
+      end
+      # Closing the buffered channel lets the receiver drain both events and unregister.
+      connection.close
+      select
+      when connections.receive
+      when timeout(2.seconds)
+        raise "Notification receiver did not unregister"
+      end
+      expect(output.to_s).to contain("web12345678")
+    ensure
+      env.response.close
+    end
+  end
 
   it "updates the password and redirects after a verified submission" do
     user = route_user("password@example.test")

@@ -66,22 +66,12 @@ class Invidious::Jobs::NotificationJob < Invidious::Jobs::BaseJob
 
           cloned.each do |channel_id, notifications|
             LOGGER.info("NotificationJob: updating channel #{channel_id} with #{notifications.size} notifications")
-            if CONFIG.enable_user_notifications
-              video_ids = notifications.map(&.video_id)
-              Invidious::Database::Users.add_multiple_notifications(channel_id, video_ids)
-              PG_DB.using_connection do |conn|
-                notifications.each do |n|
-                  # Deliver notifications to `/api/v1/auth/notifications`
-                  payload = {
-                    "topic"     => n.channel_id,
-                    "videoId"   => n.video_id,
-                    "published" => n.published.to_unix,
-                  }.to_json
-                  conn.exec("NOTIFY notifications, E'#{payload}'")
-                end
-              end
-            else
-              Invidious::Database::Users.feed_needs_update(channel_id)
+            begin
+              deliver(channel_id, notifications)
+            rescue ex
+              # Keep arrivals from this cycle and retry only the failed channel.
+              notify_mutex.synchronize { to_notify[channel_id].concat(notifications) }
+              LOGGER.error("NotificationJob: retrying #{channel_id} next cycle: #{ex.message}")
             end
           end
 
@@ -102,6 +92,28 @@ class Invidious::Jobs::NotificationJob < Invidious::Jobs::BaseJob
         connections << connection
       when false
         connections.delete(connection)
+      end
+    end
+  end
+
+  private def deliver(channel_id, notifications)
+    unless CONFIG.enable_user_notifications
+      Invidious::Database::Users.feed_needs_update(channel_id)
+      return
+    end
+
+    # PostgreSQL publishes NOTIFY on commit. Roll back the inbox append too
+    # if any broadcast fails, so the retry cannot append it a second time.
+    PG_DB.transaction do |tx|
+      conn = tx.connection
+      Invidious::Database::Users.add_multiple_notifications(channel_id, notifications.map(&.video_id), conn)
+      notifications.each do |n|
+        payload = {
+          "topic"     => n.channel_id,
+          "videoId"   => n.video_id,
+          "published" => n.published.to_unix,
+        }.to_json
+        conn.exec("SELECT pg_notify('notifications', $1)", payload)
       end
     end
   end

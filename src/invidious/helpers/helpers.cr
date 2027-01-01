@@ -135,20 +135,21 @@ module Invidious::Helpers
         loop do
           event = connection.receive
 
-          notification = JSON.parse(event.payload)
-          topic = notification["topic"].as_s
-          video_id = notification["videoId"].as_s
-          published = notification["published"].as_i64
+          begin
+            notification = JSON.parse(event.payload)
+            topic = notification["topic"].as_s
+            next unless topics.try &.includes? topic
 
-          if !topics.try &.includes? topic
+            video = get_video(notification["videoId"].as_s)
+            next if video.error_only?
+            video.published = Time.unix(notification["published"].as_i64)
+            response = JSON.parse(video.to_json(locale, nil))
+          rescue ex
+            LOGGER.warn("Skipping notification: #{ex.message}")
             next
           end
 
-          video = get_video(video_id)
-          next if video.error_only?
-          video.published = Time.unix(published)
-          response = JSON.parse(video.to_json(locale, nil))
-
+          # A failed response write still terminates the connection.
           write_notification(env.response, id, response)
           id += 1
         end

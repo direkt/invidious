@@ -4,10 +4,9 @@ struct Invidious::User
   module Import
     extend self
 
-    private def save_subscriptions(user : User)
-      # User is a struct. Keep the resolved subscriptions on the caller's array.
-      user.subscriptions.replace(get_batch_channels(user.subscriptions.uniq!))
-      Invidious::Database::Users.update_subscriptions(user)
+    private def save_subscriptions(user : User, channels : Array(String))
+      additions = channels.uniq! - user.subscriptions
+      Invidious::Database::Users.import_subscriptions(user, get_batch_channels(additions))
     end
 
     # Parse a youtube CSV subscription file
@@ -83,8 +82,7 @@ struct Invidious::User
       data = JSON.parse(body)
 
       if data["subscriptions"]?
-        user.subscriptions += data["subscriptions"].as_a.map(&.as_s)
-        save_subscriptions(user)
+        save_subscriptions(user, data["subscriptions"].as_a.map(&.as_s))
       end
 
       if data["watch_history"]?
@@ -206,22 +204,21 @@ struct Invidious::User
 
       if opml?(type, extension)
         subscriptions = XML.parse(body)
-        user.subscriptions += subscriptions.xpath_nodes(%q(//outline[@type="rss"])).map do |channel|
+        channels = subscriptions.xpath_nodes(%q(//outline[@type="rss"])).map do |channel|
           channel["xmlUrl"].match!(/UC[a-zA-Z0-9_-]{22}/)[0]
         end
       elsif extension == "json" || type == "application/json"
         subscriptions = JSON.parse(body)
-        user.subscriptions += subscriptions.as_a.compact_map do |entry|
+        channels = subscriptions.as_a.compact_map do |entry|
           entry["snippet"]["resourceId"]["channelId"].as_s
         end
       elsif extension == "csv" || type == "text/csv"
-        subscriptions = parse_subscription_export_csv(body)
-        user.subscriptions += subscriptions
+        channels = parse_subscription_export_csv(body)
       else
         return false
       end
 
-      save_subscriptions(user)
+      save_subscriptions(user, channels)
       return true
     end
 
@@ -276,8 +273,7 @@ struct Invidious::User
         end
       end
 
-      user.subscriptions += subs
-      save_subscriptions(user)
+      save_subscriptions(user, subs)
     end
 
     # -------------------
@@ -287,7 +283,7 @@ struct Invidious::User
     def from_newpipe_subs(user : User, body : String)
       data = JSON.parse(body)
 
-      user.subscriptions += data["subscriptions"].as_a.compact_map do |channel|
+      channels = data["subscriptions"].as_a.compact_map do |channel|
         if match = channel["url"].as_s.match(/\/channel\/(?<channel>UC[a-zA-Z0-9_-]{22})/)
           next match["channel"]
         elsif match = channel["url"].as_s.match(/\/user\/(?<user>.+)/)
@@ -299,7 +295,7 @@ struct Invidious::User
         nil
       end
 
-      save_subscriptions(user)
+      save_subscriptions(user, channels)
     end
 
     def from_newpipe(user : User, body : String) : Bool
@@ -325,10 +321,10 @@ struct Invidious::User
                 user.watched.uniq!
                 Invidious::Database::Users.update_watch_history(user)
 
-                user.subscriptions += db.query_all("SELECT url FROM subscriptions", as: String)
+                channels = db.query_all("SELECT url FROM subscriptions", as: String)
                   .map(&.lchop("https://www.youtube.com/channel/"))
 
-                save_subscriptions(user)
+                save_subscriptions(user, channels)
               end
             end
           ensure

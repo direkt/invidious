@@ -29,7 +29,7 @@ module Invidious::User::Import
 
   def self.get_batch_channels(channels)
     raise "Duplicate channel lookup" unless channels == channels.uniq
-    channels
+    channels.reject { |id| id == "unavailable" }
   end
 
   def self.get_video(id, refresh = true) : Video
@@ -130,19 +130,24 @@ Spectator.describe "Custom database features" do
     users = Invidious::Database::Users
     users.insert(user)
     importer = Invidious::User::Import
+    expected = user.subscriptions.dup
     id = "UC" + "a" * 22
     importer.from_invidious(user, {subscriptions: [id, id]}.to_json)
-    expect(users.select(email: user.email).not_nil!.subscriptions).to eq(user.subscriptions + [id])
+    expected << id
+    expect(users.select!(email: user.email).subscriptions).to eq(expected)
     id = "UC" + "b" * 22
     importer.from_freetube(user, {subscriptions: [{id: id}, {id: id}]}.to_json)
-    expect(users.select(email: user.email).not_nil!.subscriptions).to eq(user.subscriptions + [id])
+    expected << id
+    expect(users.select!(email: user.email).subscriptions).to eq(expected)
     id = "UC" + "c" * 22
     channel = {url: "https://www.youtube.com/channel/#{id}"}
     importer.from_newpipe_subs(user, {subscriptions: [channel, channel]}.to_json)
-    expect(users.select(email: user.email).not_nil!.subscriptions).to eq(user.subscriptions + [id])
+    expected << id
+    expect(users.select!(email: user.email).subscriptions).to eq(expected)
     id = "UC" + "d" * 22
     expect(importer.from_youtube(user, "Channel ID\n#{id}\n#{id}", "subscriptions.csv", "text/csv")).to be_true
-    expect(users.select(email: user.email).not_nil!.subscriptions).to eq(user.subscriptions + [id])
+    expected << id
+    expect(users.select!(email: user.email).subscriptions).to eq(expected)
 
     archive = IO::Memory.new
     File.tempfile("subscriptions", ".db") do |file|
@@ -156,7 +161,18 @@ Spectator.describe "Custom database features" do
       file.delete
     end
     expect(importer.from_newpipe(user, archive.to_s)).to be_true
-    expect(users.select(email: user.email).not_nil!.subscriptions).to eq(user.subscriptions + ["sqlite"])
+    expect(users.select(email: user.email).not_nil!.subscriptions).to eq(expected + ["sqlite"])
+  end
+
+  it "preserves existing subscriptions when channel resolution fails during import" do
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user
+    user.subscriptions << "unavailable"
+    users = Invidious::Database::Users
+    users.insert(user)
+    users.subscribe_channel(user, "added-in-another-tab")
+    2.times { Invidious::User::Import.from_invidious(user, {subscriptions: %w[unavailable new new]}.to_json) }
+    expect(users.select!(email: user.email).subscriptions).to eq(%w[channel-a channel-b unavailable added-in-another-tab new])
   end
 
   it "inspects columns on the supplied connection, including transaction-local tables" do
@@ -874,7 +890,49 @@ class Invidious::Jobs::RefreshRecentViewsJob
   end
 end
 
+class Invidious::Jobs::NotificationJob
+  getter tick = ::Channel(Nil).new
+  getter resume = ::Channel(Nil).new
+
+  def sleep(interval : Time::Span)
+    tick.send(nil)
+    resume.receive
+  end
+
+  def wait_for_tick
+    select
+    when tick.receive
+    when timeout(5.seconds)
+      raise "Notification worker did not finish a cycle"
+    end
+  end
+end
+
 Spectator.describe "Background refresh workers" do
+  it "retries a failed notification batch without repeating successful deliveries or losing later channels" do
+    reset_review_database
+    Invidious::Database::Migrator.new(PG_DB).migrate
+    user = review_user
+    user.subscriptions << "channel-c"
+    Invidious::Database::Users.insert(user)
+    PG_DB.exec("ALTER TABLE users ADD CONSTRAINT fail_once CHECK (NOT ('second' = ANY(notifications)))")
+    incoming = Channel(VideoNotification).new
+    connections = Channel({Bool, Channel(PQ::Notification)}).new
+    job = Invidious::Jobs::NotificationJob.new(incoming, connections, URI.parse(ENV["INVIDIOUS_TEST_DATABASE_URL"]))
+    spawn { job.begin }
+    job.wait_for_tick
+    {"channel-a" => "first", "channel-b" => "second", "channel-c" => "third"}.each do |channel, id|
+      incoming.send(VideoNotification.new(id, channel, Time.utc))
+    end
+    job.resume.send(nil)
+    job.wait_for_tick
+    PG_DB.exec("ALTER TABLE users DROP CONSTRAINT fail_once")
+    incoming.send(VideoNotification.new("new", "channel-b", Time.utc))
+    job.resume.send(nil)
+    job.wait_for_tick
+    expect(Invidious::Database::Users.select_notifications(user).sort).to eq(%w[first new second third])
+  end
+
   it "refreshes statistics, recent views and popular videos using configured job inputs" do
     reset_review_database
     Invidious::Database::Migrator.new(PG_DB).migrate
