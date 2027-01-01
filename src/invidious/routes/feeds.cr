@@ -124,14 +124,18 @@ module Invidious::Routes::Feeds
     end
 
     show_all = env.params.query["view"]? == "all"
-    cursor = env.params.query["continuation"]?
-    limit = user.preferences.max_results.clamp(1, MAX_ITEMS_PER_PAGE)
-    videos = Invidious::User::Users.get_must_watch_feed(user, feed_channels, limit + 1, show_all, cursor)
-    if videos.size > limit
-      videos.pop
-      next_cursor = videos.last.id
+    if show_all
+      cursor = env.params.query["continuation"]?
+      limit = user.preferences.max_results.clamp(1, MAX_ITEMS_PER_PAGE)
+      videos = Invidious::User::Users.get_must_watch_feed(user, feed_channels, limit + 1, true, cursor)
+      if videos.size > limit
+        videos.pop
+        next_cursor = videos.last.id
+      end
+    else
+      videos = Invidious::User::Users.get_must_watch_feed(user, feed_channels, 5, false, nil)
+      env.set "show_watched", true
     end
-    env.set "show_watched", true unless show_all
 
     templated "feeds/must_watch"
   end
